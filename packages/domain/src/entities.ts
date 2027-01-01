@@ -65,6 +65,8 @@ interface Timestamps {
   status?: Status;
   /** When it was last published. */
   publishedAt?: string;
+  /** An edit is waiting: what readers still see in the fields it changed (see revisions.ts). Editors only. */
+  live?: Record<string, unknown>;
 }
 
 export interface Topic extends Timestamps {

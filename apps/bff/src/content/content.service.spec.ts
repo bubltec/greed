@@ -145,18 +145,16 @@ describe('ContentService', () => {
     expect((await topicView(svc, 'a')).topic.id).toBe('a');
   });
 
-  it('starts topics as drafts and lets children inherit their topic’s status', async () => {
+  it('starts everything as a draft, on a live topic too, unless a status is given', async () => {
     const svc = service();
     const created = await createTopic(svc);
     expect(created.topic.status).toBe('draft');
-    // Seeded topic `a` has no status, so it counts as published: a new source on it is live.
+    // Seeded topic `a` has no status, so it counts as published: a new source on it still waits.
     const onLive = await addRef(svc, 'a', { label: 'NPR' });
-    expect(onLive.references[0]!.status).toBe('published');
-    const onDraft = await addRef(svc, created.topic.id, { label: 'AP' });
-    expect(onDraft.references[0]!.status).toBe('draft');
-    // Explicit status wins (the MCP connector always passes draft).
-    const explicit = await addPerspective(svc, 'a', { stance: 'critic', holder: 'X', body: 'y', refIds: [], status: 'draft' });
-    expect(explicit.perspectives[0]!.status).toBe('draft');
+    expect(onLive.references[0]!.status).toBe('draft');
+    expect((await link(svc, { fromId: 'a', toId: 'b', kind: 'related', note: '' })).status).toBe('draft');
+    const explicit = await addPerspective(svc, 'a', { stance: 'critic', holder: 'X', body: 'y', refIds: [], status: 'published' });
+    expect(explicit.perspectives[0]!.status).toBe('published');
   });
 
   it('publishes a topic with its drafts and stamps publishedAt once', async () => {
@@ -244,6 +242,126 @@ describe('ContentService', () => {
   });
 });
 
+describe('edits to published items', () => {
+  const live = { status: 'published' as const };
+  const publicView = async (svc: ContentService, id: string) => (await svc.index(true)).published().view(id);
+  /** A published topic citing a published source, its perspective and its evidence. */
+  async function published() {
+    const svc = service();
+    const refId = (await addRef(svc, 'a', { label: 'NPR', ...live })).references[0]!.id;
+    const sections = [{ label: 'S', points: [{ text: 'x', refIds: [refId] }] }];
+    await svc.update('topic', { id: 'a' }, input({ title: 'Live title', sections, ...live }), 'ed');
+    const pid = (await addPerspective(svc, 'a', { stance: 'critic', holder: 'X', body: 'y', refIds: [refId], ...live })).perspectives[0]!.id;
+    return { svc, refId, pid, sections };
+  }
+
+  it('wait: editors see the edit, readers the live version, until it is published', async () => {
+    const { svc, sections } = await published();
+    const before = await publicView(svc, 'a');
+    await svc.update('topic', { id: 'a' }, input({ title: 'Edited title', sections }), 'ed');
+    await svc.update('topic', { id: 'a' }, input({ title: 'Edited twice', sections }), 'ed');
+    expect((await topicView(svc, 'a')).topic).toMatchObject({ title: 'Edited twice', status: 'published', live: { title: 'Live title' } });
+    expect(await publicView(svc, 'a')).toEqual(before);
+
+    const { topic } = (await svc.publish('topic', 'a', 'ed')) as TopicView;
+    expect(topic.live).toBeUndefined();
+    expect(topic.publishedAt).toBeDefined();
+    expect((await publicView(svc, 'a'))!.topic.title).toBe('Edited twice');
+  });
+
+  it('leave nothing waiting when undone by hand, and go straight live when told to', async () => {
+    const { svc, sections } = await published();
+    const before = (await topicView(svc, 'a')).topic;
+    await svc.update('topic', { id: 'a' }, input({ title: 'Edited title', sections: before.sections }), 'ed');
+    await svc.update('topic', { id: 'a' }, input({ title: 'Live title', sections: before.sections }), 'other');
+    expect((await topicView(svc, 'a')).topic).toEqual(before);
+    await svc.update('topic', { id: 'a' }, input({ title: 'Edited title', sections }), 'ed');
+    await svc.update('topic', { id: 'a' }, input({ title: 'Right now', sections, ...live }), 'ed');
+    expect((await topicView(svc, 'a')).topic.live).toBeUndefined();
+    expect((await publicView(svc, 'a'))!.topic.title).toBe('Right now');
+  });
+
+  it('are published with their topic, or one by one, and only once', async () => {
+    const { svc, pid, refId, sections } = await published();
+    const reworded = { stance: 'critic', holder: 'X', body: 'reworded', refIds: [refId] };
+    await svc.update('perspective', { id: pid, parentId: 'a' }, reworded, 'ed');
+    const waiting = async () => (await svc.index(true)).drafts().map((d) => `${d.change} ${d.type}`);
+    expect(await waiting()).toEqual(['edit perspective']);
+    await svc.publish('topic', 'a', 'ed', { includeChildren: false });
+    expect(await waiting()).toEqual(['edit perspective']);
+    await svc.publish('topic', 'a', 'ed');
+    expect(await waiting()).toEqual([]);
+    expect((await publicView(svc, 'a'))!.perspectives[0]!.body).toBe('reworded');
+
+    await svc.update('topic', { id: 'a' }, input({ title: 'Edited title', sections }), 'ed');
+    const publish = () => svc.setStatus({ status: 'published', items: [{ type: 'topic', id: 'a' }] }, 'ed');
+    expect(await publish()).toEqual({ updated: 1 });
+    expect(await publish()).toEqual({ updated: 0 });
+  });
+
+  it('on a link are published with either topic', async () => {
+    const { svc } = await published();
+    const rel = { fromId: 'a', toId: 'b', kind: 'related', note: 'old' };
+    const { id } = await link(svc, { ...rel, ...live });
+    await svc.update('relation', { id }, { ...rel, note: 'new' }, 'ed');
+    expect((await publicView(svc, 'b'))!.related[0]!.relation.note).toBe('old');
+    await svc.publish('topic', 'b', 'ed');
+    expect((await publicView(svc, 'b'))!.related[0]!.relation.note).toBe('new');
+  });
+
+  it('can be discarded, which needs something waiting and changes nothing public', async () => {
+    const { svc, sections } = await published();
+    const before = await publicView(svc, 'a');
+    await expect(svc.discardEdits('topic', { id: 'a' }, 'ed')).rejects.toThrow(/no edits waiting/);
+    await svc.update('topic', { id: 'a' }, input({ title: 'Edited title', sections }), 'ed');
+    const { result } = await svc.discardEdits('topic', { id: 'a' }, 'ed');
+    expect((result as TopicView).topic).toMatchObject({ title: 'Live title' });
+    expect(await publicView(svc, 'a')).toEqual(before);
+    await expect(svc.discardEdits('topic', { id: 'nope' }, 'ed')).rejects.toThrow(/No topic/);
+    await expect(svc.discardEdits('page', { id: 'home' }, 'ed')).rejects.toThrow(/no edits waiting/);
+  });
+
+  it('become the draft when the item is unpublished', async () => {
+    const { svc, sections } = await published();
+    await svc.update('topic', { id: 'a' }, input({ title: 'Edited title', sections }), 'ed');
+    await svc.setStatus({ status: 'draft', items: [{ type: 'topic', id: 'a' }] }, 'ed');
+    expect((await topicView(svc, 'a')).topic).toMatchObject({ title: 'Edited title', status: 'draft' });
+    expect((await topicView(svc, 'a')).topic.live).toBeUndefined();
+    expect(await publicView(svc, 'a')).toBeUndefined();
+  });
+
+  it('lose a deleted source from both versions, so a discard cannot bring its citation back', async () => {
+    const { svc, refId } = await published();
+    // The edit drops the citation; the live version still has it.
+    await svc.update('topic', { id: 'a' }, input({ title: 'Edited title' }), 'ed');
+    await svc.remove('reference', { id: refId, parentId: 'a' }, 'ed');
+    expect((await publicView(svc, 'a'))!.topic.sections[0]!.points[0]!.refIds).toEqual([]);
+    await svc.discardEdits('topic', { id: 'a' }, 'ed');
+    const { topic, perspectives } = await topicView(svc, 'a');
+    expect(topic).toMatchObject({ title: 'Live title', sections: [{ points: [{ refIds: [] }] }] });
+    expect(perspectives[0]!.refIds).toEqual([]);
+  });
+
+  it('do not cost the live version when only the edit pointed at what was deleted', async () => {
+    const { svc } = await published();
+    const c = (await createTopic(svc, { title: 'Third topic', ...live })).topic.id;
+    const rel = { fromId: 'a', toId: 'b', kind: 'related', note: '' };
+    const { id } = await link(svc, { ...rel, ...live });
+    await svc.update('relation', { id }, { ...rel, toId: c }, 'ed');
+    await svc.remove('topic', { id: c }, 'ed');
+    expect((await topicView(svc, 'a')).related.map((r) => [r.other.id, r.relation.live])).toEqual([['b', undefined]]);
+  });
+
+  it('still hold the live link and domain against a duplicate', async () => {
+    const { svc } = await published();
+    const c = (await createTopic(svc, { title: 'Third topic', ...live })).topic.id;
+    const rel = { fromId: 'a', toId: 'b', kind: 'related', note: '' };
+    const { id } = await link(svc, { ...rel, ...live });
+    await svc.update('relation', { id }, { ...rel, toId: c }, 'ed');
+    await expect(link(svc, rel)).rejects.toThrow(/already exists/);
+  });
+});
+
 describe('attachments and viral claims', () => {
   const SHA = 'a'.repeat(64);
   const file = { kind: 'scan', caption: ' Signed addendum ', altText: ' A signed page ', sourceUrl: 'https://justice.gov/a.pdf', capturedAt: '2026-10-01', sha256: SHA, mimeType: 'application/pdf', bytes: 10 };
@@ -257,12 +375,11 @@ describe('attachments and viral claims', () => {
     return { svc, refId };
   }
 
-  it('stores an attachment for a reference, trimmed, taking its topic’s status, and shows it on the topic view', async () => {
+  it('stores an attachment for a reference, trimmed, as a draft unless told otherwise, and shows it on the topic view', async () => {
     const { svc, refId } = await withRef();
     const { item } = await addAttachment(svc, 'a', refId);
-    // The seeded topic is published, so the evidence inherits that unless a status is given.
-    expect(item).toMatchObject({ topicId: 'a', referenceId: refId, caption: 'Signed addendum', altText: 'A signed page', sha256: SHA, status: 'published', extractionStatus: 'pending', updatedBy: 'ed' });
-    expect((await addAttachment(svc, 'a', refId, { sha256: 'd'.repeat(64), status: 'draft' })).item.status).toBe('draft');
+    expect(item).toMatchObject({ topicId: 'a', referenceId: refId, caption: 'Signed addendum', altText: 'A signed page', sha256: SHA, status: 'draft', extractionStatus: 'pending', updatedBy: 'ed' });
+    expect((await addAttachment(svc, 'a', refId, { sha256: 'd'.repeat(64), status: 'published' })).item.status).toBe('published');
     expect((await topicView(svc, 'a')).attachments).toHaveLength(2);
   });
 

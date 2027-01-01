@@ -80,7 +80,7 @@ export function auditTools(content: ContentService): Tool[] {
         title: 'Apply audit fixes',
         description:
           'Apply the high-confidence text repairs from audit_content (decoded entities, unescaped text, repaired mojibake, stripped control characters, ' +
-          'collapsed spaces) without changing any item’s status. The audit is recomputed here, so stale or invented repairs are never written. ' +
+          'collapsed spaces) without changing any item’s status; a repair to something published waits for review like any other edit. The audit is recomputed here, so stale or invented repairs are never written. ' +
           'Structure and staleness findings are skipped, never auto-fixed. Returns one line per repaired field; run audit_content afterwards to see what remains.',
         inputSchema: {
           type: 'object',

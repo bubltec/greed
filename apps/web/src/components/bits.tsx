@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge, ErrorBox as StatusError, Loading, Text } from '@bubltec/uiux';
+import { hasEdits, type Revisable } from '@greed/domain';
 import { KIND_COLOR, KIND_LABEL } from '../lib/labels';
 import type { TopicKind } from '../lib/types';
 
@@ -16,6 +17,12 @@ export function KindBadge({ kind }: { kind: TopicKind }) {
 /** Yellow: not public yet. Only editors in preview (or the editor) ever see it. */
 export function DraftFlag({ small }: { small?: boolean }) {
   return <Badge tone="warn" className={small ? 'text-[0.4375rem]' : undefined}>Draft</Badge>;
+}
+
+/** Draft, or Edited for something live with an edit waiting. Nothing when readers see it as it stands. */
+export function StateFlag({ item, small }: { item: Revisable; small?: boolean }) {
+  if (item.status === 'draft') return <DraftFlag small={small} />;
+  return hasEdits(item) ? <Badge tone="warn" className={small ? 'text-[0.4375rem]' : undefined}>Edited</Badge> : null;
 }
 
 /**

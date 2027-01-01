@@ -1,8 +1,8 @@
-import { rankOutlets, type Section, STATUSES, statusOf, TOPIC_KINDS, type Topic } from '@greed/domain';
+import { rankOutlets, type Section, STATUSES, TOPIC_KINDS, type Topic } from '@greed/domain';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { ContentService } from '../content/content.service.js';
 import { SetStatusDto, TopicInputDto } from '../content/content.dto.js';
-import { compactTopicView } from '../content/entities/compact.js';
+import { compactTopicView, stateOf } from '../content/entities/compact.js';
 import { ENTITIES } from '../content/entities/index.js';
 import { ITEM_TYPES } from '../content/content.dto.js';
 import { type Args, dto, optionalBoolean, optionalDate, optionalEnum, optionalEnums, optionalString, pageArgs, pageOf, pick, requireString } from './args.js';
@@ -74,7 +74,7 @@ export function bespokeTools(content: ContentService): Tool[] {
       definition: {
         name: 'add_points',
         title: 'Add points',
-        description: 'Append points to a section of a topic, creating the section if no section has that label.',
+        description: 'Append points to a section of a topic, creating the section if no section has that label. On a published topic the points wait for review until it is published.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -127,7 +127,7 @@ export function bespokeTools(content: ContentService): Tool[] {
             oneSided: o.oneSided,
             factual: o.factual,
             note: o.note,
-            status: statusOf(o),
+            ...stateOf(o),
           })),
         };
       },
@@ -290,7 +290,8 @@ export function bespokeTools(content: ContentService): Tool[] {
         name: 'list_drafts',
         title: 'List drafts',
         description:
-          'Everything still in draft (topics, references, perspectives, links, outlets), newest first. This is the editor’s review queue.',
+          'Everything waiting to be published, newest first: the editor’s review queue. `change` is "new" for a draft readers have never seen, ' +
+          'or "edit" for an edit waiting on something published (compare_to_live shows what it changes).',
         inputSchema: { type: 'object', properties: {} },
         annotations: { readOnlyHint: true },
       },
@@ -301,7 +302,8 @@ export function bespokeTools(content: ContentService): Tool[] {
         name: 'set_status',
         title: 'Set status',
         description:
-          'Publish or unpublish specific items (e.g. one new reference on a live topic), or return something to draft. Only publish when the user asks.',
+          'Publish or unpublish specific items (e.g. one new reference on a live topic, or the edit waiting on one), or return something to draft. ' +
+          'Unpublishing something with an edit waiting keeps the edited version as the draft. Only publish when the user asks.',
         inputSchema: {
           type: 'object',
           properties: {

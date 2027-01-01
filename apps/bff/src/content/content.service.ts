@@ -5,7 +5,10 @@ import {
   ENTITY_DEFS,
   type EntityName,
   type EntityRef,
+  hasEdits,
+  isWaiting,
   itemsOf,
+  liveOf,
   newId,
   type PageId,
   type PageView,
@@ -13,8 +16,11 @@ import {
   type RemoveTarget,
   type Page,
   refOf,
+  type Revisable,
   type Status,
   statusOf,
+  withLive,
+  withoutLive,
   workingPage,
 } from '@greed/domain';
 import { cacheTtlMs } from '../env.js';
@@ -26,7 +32,7 @@ import { ENTITIES } from './entities/index.js';
 type Item = { id: string; status?: Status; [key: string]: any };
 
 export interface PublishOptions {
-  /** Draft sources, perspectives, and links to topics that are already published. Default true. */
+  /** Its sources and perspectives, and links to topics that are already published: drafts and waiting edits alike. Default true. */
   includeChildren?: boolean;
   /** Also publish draft topics this one links to, with their sources and perspectives. Default false. */
   includeLinked?: boolean;
@@ -47,10 +53,10 @@ export interface Written {
  * or duplicate relations, deleting a reference unlinks it everywhere) so every
  * client gets them, not just the web CMS.
  *
- * Publishing: new topics start as drafts. A new reference, perspective or link
- * takes its topic's status unless one is given (the CMS adds sources to a live
- * topic live; the MCP connector always passes `draft`). Updates keep the
- * current status unless one is given.
+ * Publishing: everything new starts as a draft, and an edit to something published
+ * waits beside the live version (packages/domain/src/revisions.ts), so readers see
+ * neither until it is published. Giving a status with a write skips the wait.
+ * Deleting something published is not a draft: it takes effect at once.
  */
 @Injectable()
 export class ContentService {
@@ -97,10 +103,12 @@ export class ContentService {
   async update(name: EntityName, ref: EntityRef, input: Record<string, any>, by: string): Promise<Written> {
     const spec = ENTITIES[name];
     const index = await this.index(true);
-    const existing = this.locate(spec, index, ref);
+    const stored = this.locate(spec, index, ref);
+    const existing = withoutLive(stored);
     const parent = spec.def.parentField ? this.parentOf(spec, index, existing[spec.def.parentField]) : undefined;
-    const ctx = this.ctx(index, by, { existing, parent });
-    return this.save(spec, this.compose(spec, existing.id, input, ctx), by);
+    const edited = this.compose(spec, existing.id, input, this.ctx(index, by, { existing, parent }));
+    const waits = spec.def.lifecycle === 'status' && statusOf(stored) === 'published' && input.status === undefined;
+    return this.save(spec, waits ? withLive(edited, liveOf(stored)) : edited, by);
   }
 
   /**
@@ -153,7 +161,15 @@ export class ContentService {
     return { deleted: id, type: name };
   }
 
-  /** Sets the status of any mix of items. Unknown ids fail the whole call before anything is written. */
+  /** Drops the edit waiting on a published item, which goes back to what readers see. */
+  async discardEdits(name: EntityName, ref: EntityRef, by: string): Promise<Written> {
+    const spec = ENTITIES[name];
+    const stored = this.locate(spec, await this.index(true), ref);
+    if (!hasEdits(stored)) throw new BadRequestException(`${name} "${ref.id}" has no edits waiting`);
+    return this.save(spec, liveOf(stored), by);
+  }
+
+  /** Sets the status of any mix of items. Publishing one puts its waiting edit live; unpublishing keeps the edit as the draft. Unknown ids fail the whole call before anything is written. */
   async setStatus(input: SetStatusDto, by: string): Promise<{ updated: number }> {
     const { snapshot } = await this.index(true);
     const targets = input.items.map((item) => {
@@ -164,8 +180,8 @@ export class ContentService {
     const now = new Date().toISOString();
     let updated = 0;
     for (const { type, found } of targets) {
-      if (statusOf(found) === input.status) continue;
-      const next: Item = { ...found, ...stamp(input.status, found), updatedAt: now, updatedBy: by };
+      if (input.status === 'published' ? !isWaiting(found) : statusOf(found) === 'draft') continue;
+      const next: Item = { ...withoutLive(found), ...stamp(input.status, found), updatedAt: now, updatedBy: by };
       await this.store.put(type, next);
       updated++;
     }
@@ -174,7 +190,7 @@ export class ContentService {
   }
 
   /**
-   * Makes an item public: a status entity goes live together with whatever drafts its
+   * Makes an item public: a status entity goes live together with whatever drafts and edits its
    * spec's `publish.cascade` names (a topic takes its sources, perspectives and links);
    * a versioned one (a site page) publishes its working copy.
    */
@@ -229,16 +245,12 @@ export class ContentService {
     const { def } = spec;
     if (def.lifecycle === 'versioned') return spec.build!(input, ctx);
     const { existing, parent, now, by } = ctx;
-    // Fields first: they validate, and defaultStatus may rely on that.
-    const fields = spec.fields!(input, ctx);
-    const status: Status =
-      input.status ?? (existing ? statusOf(existing) : (spec.defaultStatus?.(input, ctx) ?? (parent ? statusOf(parent) : 'draft')));
     return {
       ...existing,
-      ...fields,
+      ...spec.fields!(input, ctx),
       id,
       ...(def.parentField ? { [def.parentField]: parent!.id } : {}),
-      ...stamp(status, existing),
+      ...stamp(input.status ?? (existing ? statusOf(existing) : 'draft'), existing),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
       updatedBy: by,
@@ -264,9 +276,9 @@ export class ContentService {
   }
 }
 
-/** Status fields for a write; `publishedAt` moves only when something becomes published. */
-function stamp(status: Status, previous: { status?: Status; publishedAt?: string } | undefined) {
-  const wasPublished = previous ? statusOf(previous) === 'published' : false;
+/** Status fields for a write; `publishedAt` moves only when something, or an edit to it, becomes published. */
+function stamp(status: Status, previous: (Revisable & { publishedAt?: string }) | undefined) {
+  const wasPublished = previous ? !isWaiting(previous) : false;
   return {
     status,
     publishedAt:

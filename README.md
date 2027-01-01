@@ -13,8 +13,9 @@ split into an items-and-relations index, and now lives here as its own site. Eve
 - **Connections.** Typed links to other topics (same actor, same context, shared mechanism,
   cause → effect, contradicts, related), each marked sourced, inferred, or editor-added.
 
-Everything has a **draft / published** status. The public site shows published content;
-editors see drafts with `?preview=1` and review them on the Editors page. See
+Everything has a **draft / published** status, and an edit to something published waits beside the
+live version until it is published too. The public site shows published content;
+editors see drafts and waiting edits with `?preview=1` and review them on the Editors page. See
 [docs/data-model.md](docs/data-model.md#publishing).
 
 Built on [mycota](../mycota) the same way [badthingsforpets](../badthingsforpets) is: NestJS BFF

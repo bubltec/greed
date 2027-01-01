@@ -20,7 +20,7 @@ import type { EntitySpec } from './entity.js';
 import { ENTITIES } from './entities/index.js';
 
 export class PublishDto {
-  /** Also publish the item's draft children (a topic's sources, perspectives and links to live topics); default true. */
+  /** Also publish the item's children that are drafts or have edits waiting (a topic's sources, perspectives and links to live topics); default true. */
   @IsOptional()
   @IsBoolean()
   includeChildren?: boolean;

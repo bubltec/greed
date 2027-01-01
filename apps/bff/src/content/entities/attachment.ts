@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { type Attachment, ENTITY_DEFS } from '@greed/domain';
+import { type Attachment, ENTITY_DEFS, versionsOf } from '@greed/domain';
 import { AttachmentInputDto } from '../content.dto.js';
 import { defineEntity } from '../entity.js';
 import { compactTopicView } from './compact.js';
@@ -31,7 +31,7 @@ export const attachmentSpec = defineEntity<Attachment, AttachmentInputDto>({
     if (!sha256 || !mimeType || !bytes || !capturedAt) {
       throw new BadRequestException('An attachment is created by archiving a file; use attach_document');
     }
-    const duplicate = (index.snapshot.attachments ?? []).find((a) => a.id !== existing?.id && a.referenceId === reference.id && a.sha256 === sha256);
+    const duplicate = (index.snapshot.attachments ?? []).flatMap(versionsOf).find((a) => a.id !== existing?.id && a.referenceId === reference.id && a.sha256 === sha256);
     if (duplicate) throw new BadRequestException(`That file is already attached to this reference (${duplicate.id})`);
 
     const extractedText = input.extractedText?.trim() || undefined;

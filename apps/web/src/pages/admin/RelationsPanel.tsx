@@ -51,7 +51,7 @@ export function RelationsPanel({ view, onChange }: { view: TopicView; onChange: 
               {relation.kind === 'cause-effect' && (direction === 'outgoing' ? '→ ' : '← ')}
               <Link to={`/admin/t/${other.id}`}>{other.title}</Link>
               {' '}
-              <ItemStatus type="relation" id={relation.id} status={relation.status} onChanged={() => void onChange()} />
+              <ItemStatus type="relation" item={relation} onChanged={() => void onChange()} />
               {relation.note && <span className="block text-xs text-steel">{relation.note}</span>}
             </span>
             <button

@@ -1,15 +1,18 @@
-import { childrenOf, statusOf } from '@greed/domain';
+import { hasEdits, isWaiting, type Revisable } from '@greed/domain';
 import { useState } from 'react';
-import { DraftFlag, ErrorBox } from '../../components/bits';
+import { DraftFlag, ErrorBox, StateFlag } from '../../components/bits';
 import { api } from '../../lib/api';
 import type { ItemType, TopicView } from '../../lib/types';
+import { itemsOn } from './EditsReview';
 
 /** Status line and publish/unpublish buttons for a whole topic. */
 export function TopicPublishBar({ view, onChange }: { view: TopicView; onChange: (v: TopicView) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
-  const draftChildren = [...childrenOf(view).map((c) => c.item), ...view.related.map((r) => r.relation)].filter((i) => statusOf(i) === 'draft').length;
   const isDraft = view.topic.status === 'draft';
+  const waiting = itemsOn(view).map((e) => e.item).filter((i) => isWaiting(i) && (i !== view.topic || !isDraft));
+  const edits = waiting.filter(hasEdits).length;
+  const counts = [count(waiting.length - edits, 'draft item'), count(edits, 'edit')].filter(Boolean).join(' and ');
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -34,16 +37,16 @@ export function TopicPublishBar({ view, onChange }: { view: TopicView; onChange:
         )}
         <span className="text-sm text-steel">
           {isDraft ? 'Only editors can see this entry.' : 'Live on the site.'}
-          {draftChildren > 0 && ` ${draftChildren} draft item${draftChildren === 1 ? '' : 's'} waiting.`}
+          {counts && ` ${counts} waiting.`}
         </span>
         <div className="ml-auto flex flex-wrap gap-2">
           <a className="btn btn-ghost" href={`/t/${view.topic.id}?preview=1`} target="_blank" rel="noreferrer">
             Preview
           </a>
-          {(isDraft || draftChildren > 0) && (
+          {(isDraft || waiting.length > 0) && (
             <>
               <button className="btn" disabled={busy} onClick={() => run(() => api.publishTopic(view.topic.id))}>
-                {isDraft ? 'Publish entry' : 'Publish drafts'}
+                {isDraft ? 'Publish entry' : 'Publish changes'}
               </button>
               <button
                 className="btn btn-ghost"
@@ -71,30 +74,30 @@ export function TopicPublishBar({ view, onChange }: { view: TopicView; onChange:
   );
 }
 
-/** Inline draft marker with a one-click publish, for a single source, perspective or link. */
+const count = (n: number, noun: string) => (n ? `${n} ${noun}${n === 1 ? '' : 's'}` : '');
+
+/** Inline marker for a draft or a waiting edit with a one-click publish, for a single source, perspective or link. */
 export function ItemStatus({
   type,
-  id,
-  status,
+  item,
   onChanged,
 }: {
   type: ItemType;
-  id: string;
-  status?: 'draft' | 'published';
+  item: Revisable & { id: string };
   onChanged: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  if (status !== 'draft') return null;
+  if (!isWaiting(item)) return null;
   return (
     <span className="inline-flex items-center gap-1.5">
-      <DraftFlag small />
+      <StateFlag item={item} small />
       <button
         className="text-xs text-bolt underline"
         disabled={busy}
         onClick={() => {
           setBusy(true);
           api
-            .setStatus('published', [{ type, id }])
+            .setStatus('published', [{ type, id: item.id }])
             .then(onChanged)
             .finally(() => setBusy(false));
         }}

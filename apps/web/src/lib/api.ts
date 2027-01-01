@@ -112,6 +112,8 @@ export const api = {
   drafts: () => request<DraftEntry[]>('GET', '/drafts'),
   setStatus: (status: Status, items: { type: ItemType; id: string }[]) =>
     request<{ updated: number }>('POST', '/status', { status, items }),
+  /** Drops the edit waiting on something published. */
+  discard: (type: ItemType, id: string) => request<{ discarded: string }>('POST', '/discard', { type, id }),
   publishTopic: (id: string, options: { includeChildren?: boolean; includeLinked?: boolean } = {}) =>
     request<TopicView>('POST', `/topics/${id}/publish`, {
       includeChildren: options.includeChildren !== false,

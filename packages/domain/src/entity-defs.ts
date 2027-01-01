@@ -1,4 +1,5 @@
-import type { ContentSnapshot, Status } from './entities.js';
+import type { ContentSnapshot } from './entities.js';
+import type { Revisable } from './revisions.js';
 
 /**
  * The persistence shape of every content type, declared once. The store adapters
@@ -123,9 +124,8 @@ export const ENTITY_LIST: EntityDef[] = ENTITY_NAMES.map((n) => ENTITY_DEFS[n]);
 export const STATUS_ENTITY_NAMES = ENTITY_LIST.filter((d) => d.lifecycle === 'status').map((d) => d.name as ItemType);
 
 /** What generic code can rely on, whatever the type. */
-export interface AnyEntity {
+export interface AnyEntity extends Revisable {
   id: string;
-  status?: Status;
 }
 
 /** All items of an entity in a snapshot. */

@@ -654,6 +654,70 @@ describe('attach_document and attachment tools', () => {
   });
 });
 
+describe('edits to published items', () => {
+  const text = (word: string) => `${'start '.repeat(150)}${word}${' end'.repeat(150)}`;
+  const published = async () => {
+    const a = await topic('Alpha', { notes: text('old') });
+    const ref = (await run('add_reference', { topicId: a.id, label: 'NPR' })).added;
+    await run('publish_topic', { topicId: a.id });
+    return { a, ref };
+  };
+
+  it('wait for review, marked wherever they show, without the live values beside them', async () => {
+    const { a, ref } = await published();
+    expect(await run('update_reference', { topicId: a.id, referenceId: ref.id, url: 'https://npr.org/x' })).toMatchObject({
+      references: [{ id: ref.id, url: 'https://npr.org/x', status: 'published', pendingEdits: true }],
+      added: { pendingEdits: true },
+    });
+    await run('add_points', { topicId: a.id, sectionLabel: 'New', points: [{ text: 'A point.', refIds: [ref.id] }] });
+    const full = await run('get_topic', { id: a.id });
+    expect(full).toMatchObject({ topic: { pendingEdits: true, sections: [{ label: 'New' }] }, references: [{ pendingEdits: true }] });
+    expect(JSON.stringify(full)).not.toContain('"live"');
+    expect((await run('search_references', { topicId: a.id })).references[0]).toMatchObject({ pendingEdits: true });
+    expect((await run('list_drafts')).drafts.filter((d: any) => d.topicId === a.id).map((d: any) => d.change)).toEqual(['edit', 'edit']);
+    expect((await content.index(true)).published().view(a.id)).toMatchObject({ topic: { sections: [] }, references: [{ label: 'NPR' }] });
+    expect((await content.index(true)).published().view(a.id)!.references[0]!.url).toBeUndefined();
+  });
+
+  it('are compared field by field, long text cut to what differs', async () => {
+    const { a, ref } = await published();
+    const b = await topic('Beta');
+    await run('publish_topic', { topicId: b.id });
+    await run('update_topic', { id: b.id, summary: 'Beta, edited.' });
+    await run('update_topic', { id: a.id, notes: text('new'), sections: [{ label: 'S', points: [{ text: 'Added.', refIds: [ref.id] }] }] });
+    const { total, items } = await run('compare_to_live', { topicId: a.id });
+    expect(total).toBe(1);
+    expect(items[0]).toMatchObject({ type: 'topic', id: a.id, topicTitle: 'Alpha' });
+    const change = (field: string) => items[0].changes.find((c: any) => c.field === field);
+    expect(change('notes').live).toMatch(/^….{120}old.{120}…$/);
+    expect(change('notes').edited).toMatch(/^….{120}new.{120}…$/);
+    expect(change('sections.0')).toEqual({ field: 'sections.0', edited: expect.objectContaining({ label: 'S' }) });
+    expect((await run('compare_to_live', { limit: 1 }))).toMatchObject({ nextOffset: 1, items: [{ id: a.id }] });
+    await run('update_topic', { id: a.id, notes: 'z'.repeat(5000) });
+    expect((await run('compare_to_live', { topicId: a.id })).items[0].changes.find((c: any) => c.field === 'notes').edited).toMatch(/\(1000 more characters\)/);
+    await expect(run('compare_to_live', { topicId: 'nope' })).rejects.toThrow(/No topic/);
+  });
+
+  it('are discarded one at a time, and never by delete_draft', async () => {
+    const { a } = await published();
+    await run('update_topic', { id: a.id, summary: 'Edited.' });
+    await expect(run('delete_draft', { type: 'topic', id: a.id })).rejects.toThrow(/published/);
+    await expect(run('discard_edits', { type: 'page', id: 'home' })).rejects.toThrow(/type must be/);
+    await expect(run('discard_edits', { id: a.id })).rejects.toThrow(/type is required/);
+    expect(await run('discard_edits', { type: 'topic', id: a.id })).toEqual({ discarded: a.id, type: 'topic' });
+    expect((await run('get_topic', { id: a.id })).topic.summary).not.toBe('Edited.');
+    await expect(run('discard_edits', { type: 'topic', id: a.id })).rejects.toThrow(/no edits waiting/);
+  });
+
+  it('say so in the description of every tool that makes one', () => {
+    const describes = (name: string) => mcp.listTools().find((t) => t.name === name)!.description;
+    for (const name of ['update_topic', 'update_reference', 'update_perspective', 'update_attachment', 'update_outlet', 'add_points', 'apply_audit_fixes']) {
+      expect(describes(name)).toMatch(/waits? for review/);
+    }
+    expect(describes('update_page')).not.toMatch(/waits for review/);
+  });
+});
+
 describe('generated tools', () => {
   it('updates only the fields passed, and refuses invalid values with the field named', async () => {
     const a = await topic('Alpha', { tags: ['keep'] });

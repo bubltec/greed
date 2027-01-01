@@ -12,6 +12,17 @@ const op = (cfg: McpOp | true | undefined): McpOp | undefined => (cfg === true ?
 /** Fields that never come from a tool call: the service owns identity and status. */
 const NEVER = ['id', 'status'];
 
+const EDITS_WAIT = ' If it is published, the edit waits for review and readers keep seeing the live version until it is published.';
+
+/** What the connector shows: items as edited, with `pendingEdits` in place of the live values kept beside them. */
+export function markEdits(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(markEdits);
+  if (typeof value !== 'object' || value === null) return value;
+  const { live, ...rest } = value as Args;
+  const shown = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, markEdits(v)]));
+  return live === undefined ? shown : { ...shown, pendingEdits: true };
+}
+
 /** The item's current values as DTO input, so a partial update only changes what the caller passes. */
 export function currentInput(spec: EntitySpec, item: { id: string }): Args {
   if (spec.toInput) return spec.toInput(item);
@@ -41,7 +52,7 @@ function entityTools(content: ContentService, spec: EntitySpec): Tool[] {
     [idArg]: spec.fixedIds ? { type: 'string', enum: [...spec.fixedIds.all()], description: `${what} id.` } : str(`${what} id.`),
   });
   const parentSchema = parentArg ? { [parentArg]: str(`${cap(def.parent!)} id.`) } : {};
-  const finish = (presented: unknown, item?: unknown) => (mcp.result ? mcp.result(presented, item) : presented);
+  const finish = (presented: unknown, item?: unknown) => markEdits(mcp.result ? mcp.result(presented, item) : presented);
 
   const get = op(mcp.get);
   if (get) {
@@ -54,7 +65,7 @@ function entityTools(content: ContentService, spec: EntitySpec): Tool[] {
         inputSchema: { type: 'object', properties: idSchema(idArg, cap(name)), required: [idArg] },
         annotations: { readOnlyHint: true },
       },
-      run: (args, by) => content.get(name, requireString(args, idArg), by),
+      run: async (args, by) => markEdits(await content.get(name, requireString(args, idArg), by)),
     });
   }
 
@@ -94,7 +105,7 @@ function entityTools(content: ContentService, spec: EntitySpec): Tool[] {
       definition: {
         name: update.name ?? `update_${name}`,
         title: update.title ?? `Update ${name}`,
-        description: update.description ?? `Change a ${name}. Only the fields you pass change.`,
+        description: (update.description ?? `Change a ${name}. Only the fields you pass change.`) + (def.lifecycle === 'status' ? EDITS_WAIT : ''),
         inputSchema: {
           type: 'object',
           properties: { ...parentSchema, ...idSchema(idArg, cap(name)), ...schema.properties },
@@ -145,7 +156,7 @@ function entityTools(content: ContentService, spec: EntitySpec): Tool[] {
             ...idSchema(idArg, cap(name)),
             ...(spec.publish?.cascade
               ? {
-                  includeChildren: { type: 'boolean', description: 'Also publish its drafts (default true). Links to topics that are still drafts stay drafts.' },
+                  includeChildren: { type: 'boolean', description: 'Also publish its drafts and waiting edits (default true). Links to topics that are still drafts stay drafts.' },
                   includeLinked: {
                     type: 'boolean',
                     description:
@@ -179,8 +190,8 @@ function deleteDraftTool(content: ContentService): Tool | undefined {
       name: 'delete_draft',
       title: 'Delete draft',
       description:
-        `Permanently delete one item that is still a draft (${types.join(', ')}). Published items are refused; ` +
-        'unpublish them with set_status first only if the user asks. Deleting a draft topic also deletes its references, perspectives and links, ' +
+        `Permanently delete one item that is still a draft (${types.join(', ')}). Published items are refused: ` +
+        'discard_edits drops an edit waiting on one, and set_status unpublishes one, only if the user asks. Deleting a draft topic also deletes its references, perspectives and links, ' +
         'and deleting a reference removes it from the points that cited it. Only call this when the user asks to discard something.',
       inputSchema: {
         type: 'object',

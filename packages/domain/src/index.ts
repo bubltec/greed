@@ -42,6 +42,20 @@ export {
   type History,
   type TextValue,
 } from './content-traits.js';
+export {
+  compareToLive,
+  hasEdits,
+  keepVersions,
+  isWaiting,
+  liveOf,
+  reviseBoth,
+  splitChange,
+  versionsOf,
+  withLive,
+  withoutLive,
+  type EditChange,
+  type Revisable,
+} from './revisions.js';
 export { publishedOnly, drafts, type DraftEntry, type ItemEntry } from './publishing.js';
 export {
   ALERT_TONES,
@@ -104,6 +118,7 @@ export {
   hostMatches,
   normalizeDomain,
   outletSearchLists,
+  paywalledOutlet,
   rankOutlets,
   type OutletSearchLists,
 } from './outlets.js';

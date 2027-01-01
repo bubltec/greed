@@ -107,6 +107,32 @@ describe('GET /api/attachments/:id/file', () => {
   });
 });
 
+describe('edits to something published', () => {
+  const send = (method: 'PUT' | 'POST', url: string, payload?: object, cookie = editor) => app.inject({ method, url, headers: { cookie }, payload });
+  const edit = (label: string) => send('PUT', '/api/topics/live/references/r-live', { label });
+  const label = async (url: string, cookie?: string) => (await get(url, cookie)).json().references[0].label;
+
+  it('stay out of every public response until published, and can be discarded by an editor only', async () => {
+    const was = await label('/api/topics/live');
+    expect((await edit('Secret label')).json().references[0]).toMatchObject({ label: 'Secret label', live: { label: was } });
+    for (const url of ['/api/topics/live', '/api/topics/live?preview=1', '/api/export', '/api/topics', '/api/browse', '/api/graph', '/api/activity']) {
+      const body = (await get(url)).body;
+      expect(body).not.toContain('Secret label');
+      expect(body).not.toContain('"live":');
+    }
+    expect(await label('/api/topics/live?preview=1', editor)).toBe('Secret label');
+    expect((await get('/api/drafts', editor)).json()).toContainEqual(expect.objectContaining({ id: 'r-live', change: 'edit' }));
+
+    const item = { type: 'reference', id: 'r-live' };
+    expect((await app.inject({ method: 'POST', url: '/api/discard', payload: item })).statusCode).toBe(401);
+    expect((await send('POST', '/api/discard', { ...item, id: 'nope' })).statusCode).toBe(404);
+    expect((await send('POST', '/api/discard', { type: 'page', id: 'home' })).statusCode).toBe(400);
+    expect((await send('POST', '/api/discard', item)).json()).toEqual({ discarded: 'r-live' });
+    expect(await label('/api/topics/live?preview=1', editor)).toBe(was);
+    expect((await send('POST', '/api/discard', item)).statusCode).toBe(400);
+  });
+});
+
 describe('public reads and editor routes', () => {
   it('shows published evidence on the public topic and in the export, never a draft', async () => {
     const view = (await get('/api/topics/live')).json();

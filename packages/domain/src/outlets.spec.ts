@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Outlet } from './entities.js';
-import { compareOutlets, hostMatches, normalizeDomain, outletSearchLists, rankOutlets } from './outlets.js';
+import { compareOutlets, hostMatches, normalizeDomain, outletSearchLists, paywalledOutlet, rankOutlets } from './outlets.js';
+import { withLive } from './revisions.js';
 
 const at = '2026-01-01T00:00:00.000Z';
 
@@ -58,6 +59,18 @@ describe('outletSearchLists', () => {
     ]);
     expect(lists.include).toEqual(['npr.org']);
     expect(lists.exclude).toEqual(['cnn.com']);
+  });
+
+  it('obeys a paywall set or lifted by a waiting edit, and ignores any other edit until it is published', () => {
+    const open = outlet({ name: 'NPR', domain: 'npr.org' });
+    const walled = outlet({ name: 'CNN', domain: 'cnn.com', paywall: true });
+    const added = withLive({ ...open, paywall: true }, open);
+    const lifted = withLive({ ...walled, paywall: false, domain: 'edition.cnn.com' }, walled);
+    expect(outletSearchLists([added, lifted])).toMatchObject({ include: [], exclude: ['cnn.com', 'npr.org'] });
+    expect(paywalledOutlet([added, lifted], 'www.cnn.com')).toBe(lifted);
+    expect(paywalledOutlet([added, lifted], 'npr.org')).toBe(added);
+    expect(paywalledOutlet([open], 'npr.org')).toBeUndefined();
+    expect(outletSearchLists([withLive({ ...open, domain: 'new.example' }, open)]).include).toEqual(['npr.org']);
   });
 
   it('matches a result host to the outlet domain', () => {

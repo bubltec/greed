@@ -64,8 +64,7 @@ export function PerspectivesPanel({ view, onChange }: { view: TopicView; onChang
                 <strong>{p.holder}</strong>{' '}
                 <ItemStatus
                   type="perspective"
-                  id={p.id}
-                  status={p.status}
+                  item={p}
                   onChanged={() => api.topic(view.topic.id, true).then(onChange)}
                 />
                 <p className="line-clamp-2 text-steel">{p.body}</p>
