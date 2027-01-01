@@ -1,4 +1,4 @@
-import { hostMatches, type Outlet } from '@greed/domain';
+import { type Outlet, paywalledOutlet } from '@greed/domain';
 import { ipLiteral, isPublicAddress } from './net-safety.js';
 import type { Probe } from './probe.js';
 
@@ -54,7 +54,7 @@ export async function checkLink(rawUrl: string, probe: Probe, outlets: readonly 
   }
   const blocked = refusal(start);
   if (blocked) return { url: rawUrl, code: 'LINK_UNCHECKED', confidence: 'low', detail: blocked };
-  const paywalled = outlets.find((o) => o.paywall && hostMatches(start.hostname, o.domain));
+  const paywalled = paywalledOutlet(outlets, start.hostname);
   if (paywalled) return { url: rawUrl, code: 'LINK_PAYWALLED', confidence: 'medium', detail: `${paywalled.name} is paywalled; not fetched` };
 
   let current = start;

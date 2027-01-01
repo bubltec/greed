@@ -1,4 +1,4 @@
-import { hostMatches, outletSearchLists, type Outlet, type Reference, type Topic } from '@greed/domain';
+import { hostMatches, outletSearchLists, type Outlet, paywalledOutlet, type Reference, type Topic } from '@greed/domain';
 import type { ContentService } from '../content/content.service.js';
 import type { ResearchDeps, ResearchHit } from './research.js';
 import type { SearchHit } from './types.js';
@@ -36,9 +36,9 @@ export async function fetchSource(content: ContentService, rawUrl: string, quest
   const index = await content.index(true);
   const outlets = index.snapshot.outlets ?? [];
   const host = url.hostname;
-  const outlet = outlets.find((o) => hostMatches(host, o.domain));
-  if (outlet?.paywall) {
-    return { ...base, outlet: brief(outlet), message: `${outlet.name} is paywalled, a hard avoid. Look for a licensed syndicated copy instead.` };
+  const paywalled = paywalledOutlet(outlets, host);
+  if (paywalled) {
+    return { ...base, outlet: brief(paywalled), message: `${paywalled.name} is paywalled, a hard avoid. Look for a licensed syndicated copy instead.` };
   }
   const lists = outletSearchLists(outlets);
   const open = lists.open.find((o) => hostMatches(host, o.domain));

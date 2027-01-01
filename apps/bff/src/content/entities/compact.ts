@@ -1,4 +1,4 @@
-import { type ChildName, childrenOf, ENTITY_LIST, type ItemOf, statusOf, type TopicView } from '@greed/domain';
+import { type ChildName, childrenOf, ENTITY_LIST, hasEdits, type ItemOf, type Revisable, statusOf, type TopicView } from '@greed/domain';
 
 /** What a write result says about each thing on the topic, besides its id and status. Every child type needs a row, or this won't compile. */
 const brief: { [K in ChildName]: (item: ItemOf<K>) => object } = {
@@ -7,6 +7,9 @@ const brief: { [K in ChildName]: (item: ItemOf<K>) => object } = {
   attachment: ({ referenceId, kind, caption, extractionStatus }) => ({ referenceId, kind, caption, extraction: extractionStatus }),
 };
 
+/** An item's status, and whether an edit is waiting beside its live version. */
+export const stateOf = (item: Revisable) => ({ status: statusOf(item), ...(hasEdits(item) ? { pendingEdits: true } : {}) });
+
 /** Trimmed view for MCP write results: enough to chain calls, without re-sending everything. */
 export function compactTopicView(view: TopicView) {
   const children = childrenOf(view);
@@ -14,12 +17,12 @@ export function compactTopicView(view: TopicView) {
     def.collection,
     children
       .filter(({ type }) => type === def.name)
-      .map(({ item }) => ({ id: item.id, ...brief[def.name as ChildName](item as never), status: statusOf(item) })),
+      .map(({ item }) => ({ id: item.id, ...brief[def.name as ChildName](item as never), ...stateOf(item) })),
   ]);
   return {
     id: view.topic.id,
     title: view.topic.title,
-    status: statusOf(view.topic),
+    ...stateOf(view.topic),
     url: `/t/${view.topic.id}`,
     sections: view.topic.sections.map((s) => ({ label: s.label, points: s.points.length })),
     ...Object.fromEntries(lists),
@@ -27,7 +30,7 @@ export function compactTopicView(view: TopicView) {
       relationId: r.relation.id,
       kind: r.relation.kind,
       topicId: r.other.id,
-      status: statusOf(r.relation),
+      ...stateOf(r.relation),
     })),
   };
 }

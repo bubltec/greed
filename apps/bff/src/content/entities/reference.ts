@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
-import { childrenOf, citationsOf, CONTENT_TRAITS, ENTITY_DEFS, type EntityName, refOf, type Reference } from '@greed/domain';
+import { childrenOf, citationsOf, CONTENT_TRAITS, ENTITY_DEFS, type EntityName, type Reference, reviseBoth, versionsOf } from '@greed/domain';
 import { ReferenceInputDto } from '../content.dto.js';
-import { type AnyItem, defineEntity, type Effect } from '../entity.js';
+import { type AnyItem, defineEntity, type Effect, versionEffects } from '../entity.js';
 import { compactTopicView } from './compact.js';
 
 export const referenceSpec = defineEntity<Reference, ReferenceInputDto>({
@@ -15,7 +15,7 @@ export const referenceSpec = defineEntity<Reference, ReferenceInputDto>({
     if (viralClaim && !verdict) throw new BadRequestException('A viral claim needs a verdict: one line on what the record shows');
     if (!viralClaim && verdict) throw new BadRequestException('A verdict only goes with a viral claim; set viralClaim too');
     // Viral claims are cited and answered, never embedded; evidence already attached means this is a real source.
-    if (viralClaim && existing && (index.snapshot.attachments ?? []).some((a) => a.referenceId === existing.id)) {
+    if (viralClaim && existing && (index.snapshot.attachments ?? []).flatMap(versionsOf).some((a) => a.referenceId === existing.id)) {
       throw new BadRequestException('This reference has archived evidence attached, so it cannot be marked a viral claim');
     }
     return {
@@ -36,10 +36,10 @@ export const referenceSpec = defineEntity<Reference, ReferenceInputDto>({
     return [{ type: 'topic' as EntityName, item: view.topic as AnyItem }, ...childrenOf(view)].flatMap(({ type, item }): Effect[] => {
       const { supports, mapCitations } = CONTENT_TRAITS[type];
       // An archived file stays: it is content-addressed, may back another row, and is evidence worth keeping.
-      if (supports?.(item).includes(reference.id)) return [{ remove: { entity: type, ref: refOf(ENTITY_DEFS[type], item) } }];
-      if (!mapCitations || !citationsOf(type, item).includes(reference.id)) return [];
-      const uncited = mapCitations(item, (ids) => ids.filter((id) => id !== reference.id));
-      return [{ put: { entity: type, item: { ...uncited, updatedAt: now, updatedBy: by } } }];
+      if (supports) return versionEffects(type, item, (v) => !supports(v).includes(reference.id));
+      if (!mapCitations || !versionsOf(item).some((v) => citationsOf(type, v).includes(reference.id))) return [];
+      const uncite = (v: AnyItem) => ({ ...mapCitations(v, (ids) => ids.filter((id) => id !== reference.id)), updatedAt: now, updatedBy: by });
+      return [{ put: { entity: type, item: reviseBoth<AnyItem>(item, uncite) } }];
     });
   },
 

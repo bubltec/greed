@@ -1,4 +1,5 @@
 import { type Outlet, type TrustRating, statusOf } from './entities.js';
+import { liveOf, versionsOf } from './revisions.js';
 
 const DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
@@ -54,15 +55,17 @@ export interface OutletSearchLists {
 
 /**
  * What research is allowed to query. A paywall is a hard avoid even while the
- * outlet is still a draft. An open outlet is searched only once it is published.
+ * outlet is still a draft or the edit that set it is waiting. An open outlet is
+ * searched only once it is published, so an edit that lifts a paywall waits too.
  */
 export function outletSearchLists(outlets: readonly Outlet[]): OutletSearchLists {
   const ranked = rankOutlets(outlets);
-  const paywalled = ranked.filter((o) => o.paywall);
-  const open = ranked.filter((o) => !o.paywall && statusOf(o) === 'published');
+  const walled = (o: Outlet) => versionsOf(o).filter((v) => v.paywall);
+  const paywalled = ranked.filter((o) => walled(o).length);
+  const open = ranked.filter((o) => !walled(o).length && statusOf(o) === 'published').map(liveOf);
   return {
     include: open.slice(0, OUTLET_FILTER_CAP).map((o) => o.domain),
-    exclude: paywalled.slice(0, OUTLET_FILTER_CAP).map((o) => o.domain),
+    exclude: [...new Set(paywalled.flatMap(walled).map((o) => o.domain))].slice(0, OUTLET_FILTER_CAP),
     open: open.slice(0, OUTLET_FILTER_CAP),
     paywalled: paywalled.slice(0, OUTLET_FILTER_CAP),
   };
@@ -73,3 +76,7 @@ export function hostMatches(host: string, domain: string): boolean {
   const h = host.toLowerCase().replace(/^www\./, '');
   return h === domain || h.endsWith(`.${domain}`);
 }
+
+/** The paywalled outlet a host belongs to, whether the flag is live or waiting in an edit. */
+export const paywalledOutlet = (outlets: readonly Outlet[], host: string): Outlet | undefined =>
+  outlets.find((o) => versionsOf(o).some((v) => v.paywall && hostMatches(host, v.domain)));

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ContentSnapshot, Topic } from './entities.js';
 import { drafts, publishedOnly } from './publishing.js';
+import { withLive } from './revisions.js';
 import { ContentIndex } from './views.js';
 
 const at = '2026-09-01T00:00:00.000Z';
@@ -152,5 +153,34 @@ describe('public authorship', () => {
     expect(pub.references.map((r) => r.updatedBy)).toEqual(['editor', 'link-fill']);
     expect(pub.pages![0]!.published!.publishedBy).toBe('editor');
     expect(JSON.stringify(pub)).not.toContain('@');
+  });
+});
+
+describe('with edits waiting on published rows', () => {
+  const edited = (t: Topic, over: Partial<Topic>): Topic => withLive({ ...t, ...over, updatedAt: '2026-10-01T00:00:00.000Z', updatedBy: 'bob@example.com' }, t);
+  const live = snapshot.topics[1]!;
+  const source = snapshot.references[0]!;
+  const waiting: ContentSnapshot = {
+    ...snapshot,
+    topics: [snapshot.topics[0]!, edited(live, { title: 'Secret title' }), snapshot.topics[2]!],
+    references: [withLive({ ...source, note: 'secret note' }, source), ...snapshot.references.slice(1)],
+  };
+
+  it('shows the public exactly what it saw before the edits, and no trace of them', () => {
+    expect(publishedOnly(waiting)).toEqual(publishedOnly(snapshot));
+    expect(JSON.stringify(publishedOnly(waiting))).not.toMatch(/secret|"live":|2026-10|bob/i);
+  });
+
+  it('lists them for review as edits, beside the drafts that are new', () => {
+    const queue = drafts(waiting);
+    expect(queue.filter((d) => d.change === 'edit').map((d) => `${d.type}:${d.id}`).sort()).toEqual(['reference:r-pub', 'topic:live']);
+    expect(queue[0]).toMatchObject({ id: 'live', label: 'Secret title', topicPublished: true, updatedBy: 'bob@example.com' });
+    expect(queue.filter((d) => d.change === 'new')).toHaveLength(drafts(snapshot).length);
+  });
+
+  it('judges an item by where its live version belongs', () => {
+    const link = snapshot.relations[0]!;
+    const moved = { ...snapshot, relations: [withLive({ ...link, toId: 'wip' }, link)] };
+    expect(publishedOnly(moved).relations).toEqual([link]);
   });
 });

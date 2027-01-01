@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { ENTITY_DEFS, normalizeDomain, uniqueSlug, type Outlet } from '@greed/domain';
+import { ENTITY_DEFS, normalizeDomain, uniqueSlug, type Outlet, versionsOf } from '@greed/domain';
 import { OutletInputDto } from '../content.dto.js';
 import { defineEntity } from '../entity.js';
 
@@ -24,7 +24,7 @@ export const outletSpec = defineEntity<Outlet, OutletInputDto>({
     } catch (err) {
       throw new BadRequestException(err instanceof Error ? err.message : 'Not a domain');
     }
-    const duplicate = (index.snapshot.outlets ?? []).find((o) => o.domain === domain && o.id !== existing?.id);
+    const duplicate = (index.snapshot.outlets ?? []).flatMap(versionsOf).find((o) => o.domain === domain && o.id !== existing?.id);
     if (duplicate) throw new BadRequestException(`An outlet for ${domain} already exists`);
     return {
       name: input.name.trim(),

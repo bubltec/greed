@@ -19,6 +19,7 @@ import {
 } from '@greed/domain';
 import { bespokeTools } from '../mcp/bespoke-tools.js';
 import { crudTools } from '../mcp/crud-tools.js';
+import { revisionTools } from '../mcp/revision-tools.js';
 import { ContentService } from './content.service.js';
 import { ENTITIES, ENTITY_SPECS } from './entities/index.js';
 import { defineEntity } from './entity.js';
@@ -265,6 +266,25 @@ describe('a content type added from scratch', () => {
       expect(await tool.run({ minNotes: 1 }, 'me')).toMatchObject({ topics: [{ id: 't' }] });
       expect(await tool.run({ maxNotes: 0 }, 'me')).toMatchObject({ topics: [{ id: 'u' }] });
       await expect(tool.run({ minNotes: -1 }, 'me')).rejects.toThrow(/minNotes/);
+    });
+
+    it('when an edit waits beside its live version, is compared, discarded or published', async () => {
+      const { content } = await open();
+      const note = 'note' as EntityName;
+      const text = async () => ((await content.index(true)).published().snapshot as unknown as { notes: Note[] }).notes[0]!.text;
+      const tools = new Map([...crudTools(content), ...revisionTools(content)].map((t) => [t.definition.name, t]));
+      const edit = () => tools.get('update_note')!.run({ topicId: 't', noteId: 'n1', text: 'harbor diary' }, 'me');
+      expect(await edit()).toMatchObject({ notes: [{ id: 'n1', text: 'harbor diary', pendingEdits: true }, { id: 'n2' }] });
+      expect(await text()).toBe('harbor  log');
+      expect(await tools.get('compare_to_live')!.run({ topicId: 't' }, 'me')).toMatchObject({
+        total: 1,
+        items: [{ type: 'note', id: 'n1', changes: [{ field: 'text', live: 'harbor  log', edited: 'harbor diary' }] }],
+      });
+      await content.discardEdits(note, { id: 'n1' }, 'me');
+      expect((await notes(content))[0]).toMatchObject({ text: 'harbor  log' });
+      await edit();
+      await content.publish('topic', 't', 'me');
+      expect(await text()).toBe('harbor diary');
     });
 
     it('when its topic is published, or a source it cites is deleted', async () => {

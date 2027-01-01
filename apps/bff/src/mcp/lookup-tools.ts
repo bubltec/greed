@@ -5,6 +5,7 @@ import {
   ENTITY_NAMES,
   hostMatches,
   normalizeDomain,
+  paywalledOutlet,
   type Reference,
   RELATION_KINDS,
   RELATION_PROVENANCES,
@@ -14,6 +15,7 @@ import {
 } from '@greed/domain';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { ContentService } from '../content/content.service.js';
+import { stateOf } from '../content/entities/compact.js';
 import { hostOf, normalizeText } from '../research/fetch.js';
 import { type Args, optionalBoolean, optionalEnum, optionalEnums, optionalSince, optionalString, pageArgs, pageOf, requireString } from './args.js';
 import type { Tool } from './tool.js';
@@ -130,7 +132,7 @@ export function lookupTools(content: ContentService): Tool[] {
           .filter((r) => topicsById.has(r.fromId) && topicsById.has(r.toId))
           .filter((r) => topicId === undefined || r.fromId === topicId || r.toId === topicId)
           .filter((r) => (!kind || r.kind === kind) && (!provenance || r.provenance === provenance) && (!state || statusOf(r) === state))
-          .map((r) => ({ relationId: r.id, from: end(r.fromId), to: end(r.toId), kind: r.kind, provenance: r.provenance, status: statusOf(r), note: r.note }))
+          .map((r) => ({ relationId: r.id, from: end(r.fromId), to: end(r.toId), kind: r.kind, provenance: r.provenance, ...stateOf(r), note: r.note }))
           .sort((a, b) => a.from.title.localeCompare(b.from.title) || a.to.title.localeCompare(b.to.title) || a.relationId.localeCompare(b.relationId));
         const { items, ...page } = pageOf(links, pageArgs(args, 100, 200));
         return { ...page, relations: items };
@@ -185,14 +187,13 @@ async function searchReferences(content: ContentService, args: Args) {
   const cited = optionalBoolean(args, 'cited');
 
   const { snapshot, topicsById } = await content.index(true);
-  const paywalls = (snapshot.outlets ?? []).filter((o) => o.paywall).map((o) => o.domain);
   const citedIds = citedReferenceIds(snapshot);
   const onSite = (r: Reference, site: string) => hostMatches(hostOf(r.url) ?? '', site);
   const hits = snapshot.references.filter((r) => {
     if ((topicId && r.topicId !== topicId) || (state && statusOf(r) !== state)) return false;
     if (domain && !onSite(r, domain)) return false;
     if (page && (!r.url || normalizeText(r.url) !== page)) return false;
-    if (paywalled !== undefined && paywalls.some((d) => onSite(r, d)) !== paywalled) return false;
+    if (paywalled !== undefined && !!paywalledOutlet(snapshot.outlets ?? [], hostOf(r.url) ?? '') !== paywalled) return false;
     if (missing.some((field) => r[field])) return false;
     if (viralClaim !== undefined && (r.viralClaim === true) !== viralClaim) return false;
     if (cited !== undefined && citedIds.has(r.id) !== cited) return false;
@@ -218,7 +219,7 @@ async function searchReferences(content: ContentService, args: Args) {
       label: r.label,
       url: r.url,
       publishedOn: r.publishedOn,
-      status: statusOf(r),
+      ...stateOf(r),
       cited: citedIds.has(r.id),
       excerptChars: r.excerpt?.length ?? 0,
       excerpt: r.excerpt && short(r.excerpt, 160),

@@ -21,14 +21,32 @@ All rows carry `createdAt`, `updatedAt`, `updatedBy`, and a publishing `status`
 Public reads (`/api/topics`, `/api/topics/:id`, `/api/graph`, `/api/activity`, `/api/export`) return
 published content only: a reference, perspective or link also needs its topic(s) published, and
 points never cite a hidden reference (`publishedOnly` in `packages/domain`). A signed-in editor
-adding `?preview=1` gets drafts too; for anyone else the flag is ignored.
+adding `?preview=1` gets drafts and waiting edits too; for anyone else the flag is ignored.
 
-Defaults: new topics are drafts. A new reference, perspective or link takes its topic's status
-unless one is given, so a source added in the editor to a live topic goes live, while the Claude
-connector always writes drafts. `POST /api/topics/:id/publish` publishes a topic with its drafts
-(`includeLinked: true` also publishes draft topics it links to, and their sources and perspectives);
-`POST /api/status` sets any mix of items; `GET /api/drafts` is the review queue. Rows imported
-before publishing existed have no `status` and count as published.
+Nothing goes live by being saved. Everything new is a draft, including a source, perspective or link
+added to a live topic, and an edit to something published waits beside the live version. (A write that
+gives a `status` skips this; neither the editor nor the connector does.) `POST /api/topics/:id/publish`
+publishes a topic with its drafts and waiting edits (`includeLinked: true` also publishes draft topics
+it links to, and their sources and perspectives); `POST /api/status` sets any mix of items;
+`GET /api/drafts` is the review queue. Rows imported before publishing existed have no `status` and
+count as published. Deleting is the exception: deleting something published takes effect at once.
+
+### Edits waiting on something published
+
+The row holds the edited version, so the editor, search, the audit and validation all read the edit
+with no special handling. Its `live` field holds the previous value of each field the edit changed
+(`null` where the live version has none), and `publishedOnly` puts those back for readers. See
+`packages/domain/src/revisions.ts`.
+
+- Saving again updates the same edit. Putting everything back by hand leaves nothing waiting.
+- Publishing drops `live`, so the edit becomes the public version and `publishedAt` moves.
+- `POST /api/discard` (`{ type, id }`) puts the live version back. The edit cannot be recovered.
+- Unpublishing keeps the edited version as the draft.
+- Deleting a source removes its citations from both versions, so a discard cannot bring one back.
+- An outlet's paywall flag is obeyed as soon as it is set, and until the edit that lifts it is published.
+
+**Before rolling the API back to a release without this, publish or discard every waiting edit.** Older
+code ignores `live` and would show readers the edited versions.
 
 ## Evidence archive
 

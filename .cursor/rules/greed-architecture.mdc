@@ -35,10 +35,10 @@ A type is declared, not wired (see `modular-design`). Steps, each of which the c
    integrity), optional `onDelete`, `present`, `publish`, and `mcp`.
 
 That yields the store reads/writes, the REST endpoints (`crud.controller.ts`), cascading deletes, draft/publish handling and
-`ContentService.create/update/remove/removeDraft/setStatus/publish`. **MCP is opt-in**: without an `mcp` block the type has no tools;
+`ContentService.create/update/remove/removeDraft/discardEdits/setStatus/publish`. **MCP is opt-in**: without an `mcp` block the type has no tools;
 list the operations to expose (`get`, `create`, `update`, `delete`, `publish`, `deleteDraft`) and the tools and their JSON
 Schemas are generated from the DTO. The traits row puts it in text search, the audit, the change list, the review queue, the
-topic view, topic counts (with `min…`/`max…` filters in `search_topics`), the public log, publishing and citation clean-up.
+live comparison, the topic view, topic counts (with `min…`/`max…` filters in `search_topics`), the public log, publishing and citation clean-up.
 `new-entity.spec.ts` proves all of this with a type that exists only there. What remains is how it looks in the web app. Don't add per-type methods to `ContentService`, `ContentStore` or the controllers.
 
 ## Rules
@@ -54,8 +54,11 @@ topic view, topic counts (with `min…`/`max…` filters in `search_topics`), th
     the store from `mcp/`. Deleting through MCP is `delete_draft` (refuses anything published) or an entity's
     explicit `mcp.delete`. See `docs/mcp.md`.
 *   **Public reads are published-only** (`ContentIndex.published()`); only `?preview=1` from an
-    editor sees drafts. Anything the MCP connector creates is a draft. Never add a public
-    endpoint that reads the unfiltered index.
+    editor sees drafts. Never add a public endpoint that reads the unfiltered index.
+*   **Saving never publishes.** New items are drafts, and an edit to a published `status` type waits in the
+    same row: the row is the edited version and `live` holds what readers still see (`revisions.ts`). Code
+    that deletes or rewrites rows must treat both versions (`versionsOf`, `reviseBoth`, `versionEffects`).
+    Don't show `live` in MCP output; `markEdits` and `stateOf` turn it into `pendingEdits`.
 *   **Site pages are data, not code.** Copy for the home intro and About lives in `DEFAULT_PAGES`
     (the fallback) and in `PAGE#` rows edited in the CMS; never hard-code page copy in components,
     and never render page bodies as HTML.

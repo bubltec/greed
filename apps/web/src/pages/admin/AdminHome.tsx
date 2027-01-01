@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ErrorBox, Loading, SectionTitle } from '../../components/bits';
 import { api } from '../../lib/api';
+import { TYPE_LABEL } from '../../lib/labels';
 import { usePreview } from '../../lib/preview';
 import { useSession } from '../../lib/session';
 import type { ContentSnapshot, DraftEntry } from '../../lib/types';
@@ -218,16 +219,7 @@ function PreviewButton() {
   );
 }
 
-const TYPE_LABEL: Record<DraftEntry['type'], string> = {
-  topic: 'Entry',
-  reference: 'Source',
-  perspective: 'Perspective',
-  relation: 'Link',
-  outlet: 'Outlet',
-  attachment: 'Evidence',
-};
-
-/** The review queue: drafts grouped by entry, with one publish button per entry. */
+/** The review queue: drafts and waiting edits grouped by entry, with one publish button per entry. */
 function DraftsPanel() {
   const { data, error, loading, reload } = useAsync(() => api.drafts(), []);
   const [busy, setBusy] = useState<string>();
@@ -245,7 +237,7 @@ function DraftsPanel() {
   return (
     <section className="panel mb-8 border-bolt p-4">
       <SectionTitle right={<span className="pixel text-[0.5625rem] text-bolt">{data?.length ?? ''}</span>}>
-        Drafts to review
+        Waiting for review
       </SectionTitle>
       {loading && <Loading />}
       {error && <ErrorBox error={error} />}
@@ -305,6 +297,7 @@ function DraftsPanel() {
                 <li key={`${d.type}:${d.id}`}>
                   <span className="pixel mr-2 text-[0.4375rem] text-bolt">{TYPE_LABEL[d.type]}</span>
                   {d.label}
+                  {d.change === 'edit' && <span className="text-xs text-steel"> · edit to the live version</span>}
                   <span className="text-xs text-slate">
                     {' '}
                     · {d.updatedBy ?? 'unknown'}

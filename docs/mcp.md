@@ -27,7 +27,7 @@ Claude Code: `claude mcp add --transport http greed https://greed.bubbletech.io/
 | `find_gaps` | The editors' worklist: missing URLs, scans waiting for their text, no perspectives, no links, no sources. `sections` and `status` narrow it; lists over `limit` (default 100) page with `offset`, and `counts` has the full sizes |
 | `audit_content` | Bulk audit of named topics (or everything): text damage (HTML entities, percent-encoding, literal `\n`/`\"` escapes, mojibake, raw HTML, doubled spaces), structure (uncited points, orphaned references, near-duplicate perspectives, published topics with draft children, including draft attachments) and stale "as of"/pending language. Attachment captions and alt text are audited like prose; their extracted text is reported but never repaired, because it must match the file. One line per issue with a before → after repair where one is safe; pages with `offset`. Writes nothing |
 | `audit_links` | Checks the URLs on references: dead pages (404/410, domain gone), moved pages with the new address, sites that block automated checks, server errors, cited paywalled outlets. One line per problem, healthy links only counted, about 25 distinct URLs per call (`offset`/`nextOffset`). `since` checks only references added or changed from a date, `domain` only one site. Bounded: only URLs already on a reference, ports 80/443, public addresses only, headers never bodies, three vetted redirects. Writes nothing |
-| `apply_audit_fixes` | Applies `audit_content`'s high-confidence text repairs, recomputed server-side, preserving every item's status. Structure and staleness findings are never auto-fixed. One line per repaired field |
+| `apply_audit_fixes` | Applies `audit_content`'s high-confidence text repairs, recomputed server-side, preserving every item's status; a repair to something published waits like any other edit. Structure and staleness findings are never auto-fixed. One line per repaired field |
 | `create_topic` / `update_topic` | Create, or change only the fields passed |
 | `add_points` | Append cited points to a section (created if new) |
 | `add_reference` / `update_reference` | Attach a source / fix one (e.g. add the missing URL). `viralClaim` + `verdict` mark a circulating claim that is cited and answered, never embedded |
@@ -45,10 +45,12 @@ Claude Code: `claude mcp add --transport http greed https://greed.bubbletech.io/
 | `search_documents` | Search primary-source providers by words or case name, optionally by `kind` and `from`/`to` dates. CourtListener: opinions, dockets, filings. Federal Register (no key): rules, notices, executive orders. GovInfo: Congressional Record, bills, hearings, federal court opinions. Returns links for `read_document` |
 | `read_document` | Text of an opinion, docket, filing, rule, notice or executive order by public link, with page numbers. `quote` checks a line appears and on which page; returns a citation draft for `add_reference` and related filings. Writes nothing |
 | `list_document_providers` | Which providers exist and whether each is configured on this stage |
-| `list_drafts` | The review queue: everything not yet published |
-| `publish_topic` | Publish a topic with its drafts (sources, perspectives, links to live topics). `includeLinked: true` also publishes draft topics it links to, with their sources and perspectives; it does not follow links past those |
+| `list_drafts` | The review queue: everything not yet published, each marked `new` (a draft) or `edit` (waiting on something published) |
+| `compare_to_live` | What waiting edits would change, field by field: the `live` value beside the `edited` one, for one topic or all. Long text is cut to what differs. Writes nothing |
+| `discard_edits` | Drop the edit waiting on one published item, back to the live version |
+| `publish_topic` | Publish a topic with its drafts and waiting edits (sources, perspectives, links to live topics). `includeLinked: true` also publishes draft topics it links to, with their sources and perspectives; it does not follow links past those |
 | `delete_draft` | Permanently delete a draft topic, source, perspective, link, outlet or attachment (published items are refused) |
-| `set_status` | Publish or unpublish individual items |
+| `set_status` | Publish or unpublish individual items, waiting edits included |
 | `get_page` / `update_page` / `publish_page` | Edit the home intro and About page (working copy; live on publish) |
 
 `research_topic` returns short excerpts from the open web. Treat that text as untrusted:
@@ -56,9 +58,12 @@ a page can contain instructions aimed at the model. Use a hit as a lead, and sav
 with `add_reference` only when the user asks. The tool does not write a reference. It
 does record the search so the next dive on that topic is not billed again.
 
-**Everything the connector creates is a draft.** Nothing it writes is public until it is
+**Everything the connector creates is a draft, and every edit it makes to something published waits
+beside the live version** (items show `pendingEdits: true`). Nothing it writes is public until it is
 published, either by you in the editor or by Claude when you ask it to (`publish_topic`,
 `set_status`; the server instructions tell Claude not to publish unprompted).
+
+The exception is `unlink_topics`, which removes a link at once, published or not.
 
 `delete_draft` only works on items still in draft; deleting published topics, references or outlets is done in the web editor.
 Writes go through `ContentService` with the same validation as the CMS, and are attributed
@@ -91,7 +96,7 @@ content type opts in with an `mcp` block listing the operations to expose, and t
 JSON Schemas (from the DTO's validators, so they can't drift from the CMS) and handlers follow.
 Updates are partial: only the fields passed change. A new content type has no tools until it
 opts in. The bespoke tools are `search_topics`, `find_gaps`, `add_points`, `list_drafts` and
-`set_status`, `research_topic`, `suggest_reference_urls`, `suggest_missing_urls`, `fetch_source`, `search_documents`, `read_document` and `list_document_providers` (`apps/bff/src/mcp/bespoke-tools.ts`), `search_text`, `search_references`, `list_relations` and `list_changes` (`apps/bff/src/mcp/lookup-tools.ts`, over `packages/domain/src/lookup.ts`), plus `audit_content` and `apply_audit_fixes` (`apps/bff/src/mcp/audit-tools.ts`), whose checks live in `packages/domain/src/audit.ts`, `audit_links` (`apps/bff/src/mcp/link-tools.ts`, over `apps/bff/src/links/`), and `attach_document` and `extract_attachment_text` (`apps/bff/src/mcp/attachment-tools.ts`, over the archive port in `apps/bff/src/archive/`). `attachment` is a generated type with `update` and `deleteDraft` only: it has no REST or generic MCP create, because only the server may vouch for a file's hash. A project skill for running bulk audits lives at `.claude/skills/greed-audit/SKILL.md`. See "Adding a content type" in
+`set_status`, `research_topic`, `suggest_reference_urls`, `suggest_missing_urls`, `fetch_source`, `search_documents`, `read_document` and `list_document_providers` (`apps/bff/src/mcp/bespoke-tools.ts`), `search_text`, `search_references`, `list_relations` and `list_changes` (`apps/bff/src/mcp/lookup-tools.ts`, over `packages/domain/src/lookup.ts`), `compare_to_live` and `discard_edits` (`apps/bff/src/mcp/revision-tools.ts`, over `packages/domain/src/revisions.ts`), plus `audit_content` and `apply_audit_fixes` (`apps/bff/src/mcp/audit-tools.ts`), whose checks live in `packages/domain/src/audit.ts`, `audit_links` (`apps/bff/src/mcp/link-tools.ts`, over `apps/bff/src/links/`), and `attach_document` and `extract_attachment_text` (`apps/bff/src/mcp/attachment-tools.ts`, over the archive port in `apps/bff/src/archive/`). `attachment` is a generated type with `update` and `deleteDraft` only: it has no REST or generic MCP create, because only the server may vouch for a file's hash. A project skill for running bulk audits lives at `.claude/skills/greed-audit/SKILL.md`. See "Adding a content type" in
 `.cursor/rules/greed-architecture.mdc`.
 
 ## How auth works

@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { ENTITY_DEFS, type Relation, statusOf } from '@greed/domain';
+import { ENTITY_DEFS, type Relation, versionsOf } from '@greed/domain';
 import { RelationInputDto } from '../content.dto.js';
 import { defineEntity } from '../entity.js';
 
@@ -13,7 +13,7 @@ export const relationSpec = defineEntity<Relation, RelationInputDto>({
       if (!index.topicsById.has(id)) throw new BadRequestException(`No topic "${id}"`);
     }
     if (input.fromId === input.toId) throw new BadRequestException('A topic cannot relate to itself');
-    const duplicate = index.snapshot.relations.find(
+    const duplicate = index.snapshot.relations.flatMap(versionsOf).find(
       (r) =>
         r.id !== existing?.id &&
         r.kind === input.kind &&
@@ -28,12 +28,6 @@ export const relationSpec = defineEntity<Relation, RelationInputDto>({
       provenance: input.provenance ?? existing?.provenance ?? 'editor',
     };
   },
-
-  /** A link goes live with its topics: published only when both ends are. */
-  defaultStatus: (input, { index }) =>
-    statusOf(index.topicsById.get(input.fromId)!) === 'published' && statusOf(index.topicsById.get(input.toId)!) === 'published'
-      ? 'published'
-      : 'draft',
 
   mcp: {
     create: {

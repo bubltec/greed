@@ -1,4 +1,4 @@
-import type { RelationKind, Stance, TopicKind } from './types';
+import type { ItemType, RelationKind, Stance, TopicKind } from './types';
 
 export const KIND_LABEL: Record<TopicKind, string> = {
   case: 'Case',
@@ -52,3 +52,13 @@ export const STANCE_COLOR: Record<Stance, string> = {
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 }
+
+/** What editors call each kind of item. */
+export const TYPE_LABEL: Record<ItemType, string> = {
+  topic: 'Entry',
+  reference: 'Source',
+  perspective: 'Perspective',
+  relation: 'Link',
+  outlet: 'Outlet',
+  attachment: 'Evidence',
+};

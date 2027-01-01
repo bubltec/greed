@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
-import { childrenOf, ENTITY_DEFS, type EntityName, newId, type Section, statusOf, type Topic, uniqueSlug } from '@greed/domain';
+import { childrenOf, ENTITY_DEFS, type EntityName, isWaiting, newId, type Section, statusOf, type Topic, uniqueSlug } from '@greed/domain';
 import { TopicInputDto } from '../content.dto.js';
-import { defineEntity } from '../entity.js';
+import { defineEntity, versionEffects } from '../entity.js';
 import { compactTopicView } from './compact.js';
 
 export const topicSpec = defineEntity<Topic, TopicInputDto>({
@@ -15,7 +15,6 @@ export const topicSpec = defineEntity<Topic, TopicInputDto>({
     if (taken.has(id)) throw new BadRequestException(`Topic id "${id}" already exists`);
     return id;
   },
-  defaultStatus: () => 'draft',
 
   fields: (input, { index, existing }) => {
     // On create there are no refs yet; on update, drop ids that aren't this topic's.
@@ -40,14 +39,12 @@ export const topicSpec = defineEntity<Topic, TopicInputDto>({
 
   // Children (references, perspectives) cascade automatically; links reference topics by id, so they are ours to remove.
   onDelete: (topic, { index }) =>
-    index.snapshot.relations
-      .filter((r) => r.fromId === topic.id || r.toId === topic.id)
-      .map((r) => ({ remove: { entity: 'relation' as const, ref: { id: r.id } } })),
+    index.snapshot.relations.flatMap((r) => versionEffects('relation', r, (v) => v.fromId !== topic.id && v.toId !== topic.id)),
 
   present: (topic, { index }) => index.view(topic.id),
 
   /**
-   * Publishing a topic can take its drafts with it: references and perspectives,
+   * Publishing a topic can take its drafts and waiting edits with it: references and perspectives,
    * and links whose other end is already published. `includeLinked` also publishes
    * draft topics on the other end of a link (and their sources and perspectives)
    * so the connection can go live. It does not follow those topics' own links.
@@ -63,13 +60,13 @@ export const topicSpec = defineEntity<Topic, TopicInputDto>({
         seen.add(key);
         items.push({ type, id });
       };
-      const draftsOn = (topicId: string) => {
-        for (const { type, item } of childrenOf(index.view(topicId)!)) if (statusOf(item) === 'draft') add(type, item.id);
+      const waitingOn = (topicId: string) => {
+        for (const { type, item } of childrenOf(index.view(topicId)!)) if (isWaiting(item)) add(type, item.id);
       };
 
-      draftsOn(topic.id);
+      waitingOn(topic.id);
       for (const { relation, other } of index.view(topic.id)!.related) {
-        if (statusOf(relation) !== 'draft') continue;
+        if (!isWaiting(relation)) continue;
         const otherTopic = index.topicsById.get(other.id);
         if (!otherTopic || other.id === topic.id) continue;
         const otherDraft = statusOf(otherTopic) === 'draft';
@@ -77,7 +74,7 @@ export const topicSpec = defineEntity<Topic, TopicInputDto>({
         else if (includeLinked) {
           add('relation', relation.id);
           add('topic', other.id);
-          draftsOn(other.id);
+          waitingOn(other.id);
         }
       }
       return items;
@@ -88,7 +85,7 @@ export const topicSpec = defineEntity<Topic, TopicInputDto>({
     get: {
       idArg: 'id',
       description:
-        'Full topic including drafts: summary, sections with cited points, the closing note, references (with ids), perspectives, linked topics, and each item’s status.',
+        'Full topic as edited, drafts included: summary, sections with cited points, the closing note, references (with ids), perspectives, linked topics, and each item’s status. An item marked pendingEdits is published, and readers still see it as it was before the edit shown here; compare_to_live shows the difference.',
     },
     create: {
       description:
@@ -103,7 +100,7 @@ export const topicSpec = defineEntity<Topic, TopicInputDto>({
     publish: {
       idArg: 'topicId',
       description:
-        'Make a topic public, by default together with its draft references, perspectives, and links to already-published topics. ' +
+        'Make a topic public, or put the edits waiting on it live, by default together with its references, perspectives, and links to already-published topics that are drafts or have edits waiting. ' +
         'Pass includeLinked to also publish draft topics this one links to, with their sources and perspectives, so those connections go live. That does not follow links past them. ' +
         'Only call this when the user explicitly asks to publish; otherwise leave work as drafts for them to review.',
     },

@@ -7,6 +7,13 @@ import { ItemStatus } from './PublishControls';
 
 const blank: ReferenceInput = { label: '', url: '', publishedOn: '', excerpt: '', note: '' };
 
+/** What the form edits. The rest of the stored row (ids, dates, status) is the BFF's, which refuses a body that carries it. */
+const toInput = ({ label, url, publishedOn, excerpt, note, viralClaim, verdict }: Reference): ReferenceInput => ({
+  ...blank,
+  ...Object.fromEntries(Object.entries({ label, url, publishedOn, excerpt, note, viralClaim, verdict }).filter(([, v]) => v !== undefined)),
+  label,
+});
+
 function clean(input: ReferenceInput): ReferenceInput {
   // Empty optional strings would fail the BFF's URL/date validators; omit them. A verdict only goes with a viral claim.
   const viral = input.viralClaim === true;
@@ -47,7 +54,7 @@ export function ReferencesPanel({ view, onChange }: { view: TopicView; onChange:
           editing === ref.id ? (
             <li key={ref.id}>
               <ReferenceForm
-                initial={{ ...blank, ...ref }}
+                initial={toInput(ref)}
                 onCancel={() => setEditing(null)}
                 onSubmit={async (input) => {
                   onChange(await api.updateReference(view.topic.id, ref.id, clean(input)));
@@ -100,7 +107,7 @@ function ReferenceRow({
         )}
         {reference.publishedOn && <span className="text-slate"> · {reference.publishedOn}</span>}{' '}
         {reference.viralClaim && <span className="text-slate"> · Viral claim: {reference.verdict}</span>}{' '}
-        <ItemStatus type="reference" id={reference.id} status={reference.status} onChanged={onStatus} />
+        <ItemStatus type="reference" item={reference} onChanged={onStatus} />
       </span>
       <button className="text-xs text-ice underline" onClick={onEdit}>
         edit

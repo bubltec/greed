@@ -24,7 +24,8 @@ context window and will not finish — do not do it.
    confidence are safe to apply in bulk. When the user asked for cleanup
    (not just a report), call `apply_audit_fixes` with the same scope —
    it recomputes repairs server-side, never publishes or unpublishes
-   anything, and returns one line per repaired field. Batch with `limit`
+   anything, and returns one line per repaired field. A repair to something
+   published waits as an edit: tell the user it needs publishing. Batch with `limit`
    (default 50) and repeat until `remainingFixable` is 0.
 4. **Re-audit.** Run `audit_content` once more on the same scope and show
    what remains. What remains needs a human or a targeted fix, below.
@@ -87,7 +88,9 @@ context window and will not finish — do not do it.
 
 ## Rules
 
-- Everything stays in its current status: fixes never publish. Only call
+- Everything stays in its current status: fixes never publish, so readers see
+  a repair to a published entry only once the user publishes it
+  (`compare_to_live` shows what is waiting). Only call
   `publish_topic`/`set_status` when the user explicitly asks.
 - Present large results as counts plus lines, not prose summaries of each
   entry. If the user only wants one topic fixed, scope with `ids` rather

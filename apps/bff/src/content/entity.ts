@@ -1,4 +1,4 @@
-import type { ContentIndex, EntityDef, EntityName, EntityRef, Status } from '@greed/domain';
+import { type ContentIndex, ENTITY_DEFS, type EntityDef, type EntityName, type EntityRef, keepVersions, refOf, type Revisable } from '@greed/domain';
 
 /** What a hook can see. `index` is the content as it was when the write began. */
 export interface EntityCtx<Item = any> {
@@ -12,10 +12,17 @@ export interface EntityCtx<Item = any> {
 }
 
 /** A stored item, as far as the generic code can see. */
-export type AnyItem = { id: string; [key: string]: any };
+export type AnyItem = Revisable & { id: string; [key: string]: any };
 
 /** A side effect of a write beyond the item itself: another row to save or delete. */
 export type Effect = { put: { entity: EntityName; item: AnyItem } } | { remove: { entity: EntityName; ref: EntityRef } };
+
+/** What a row needs once something it may point at is gone: nothing, an update to the version that still stands, or removal. */
+export function versionEffects<T extends AnyItem>(entity: EntityName, item: T, stands: (version: T) => boolean): Effect[] {
+  const kept = keepVersions(item, stands);
+  if (!kept) return [{ remove: { entity, ref: refOf(ENTITY_DEFS[entity], item) } }];
+  return kept === item ? [] : [{ put: { entity, item: kept } }];
+}
 
 type Args = Record<string, unknown>;
 
@@ -79,8 +86,6 @@ export interface EntitySpec<Item extends { id: string } = any, Input extends obj
 
   /** Id for a new item; default is `newId(def.idPrefix)`. */
   makeId?(input: Input, ctx: EntityCtx<Item>): string;
-  /** Status of a new item when the input gives none; default is the parent's, else draft. */
-  defaultStatus?(input: Input, ctx: EntityCtx<Item>): Status;
 
   /**
    * Rows are written only by server code (a file the server archived), never by a REST
@@ -101,7 +106,7 @@ export interface EntitySpec<Item extends { id: string } = any, Input extends obj
    */
   present?(item: Item, ctx: EntityCtx<Item>): unknown;
 
-  /** Enables publish for status entities: which drafts go live with the item. */
+  /** Enables publish for status entities: which drafts and waiting edits go live with the item. */
   publish?: {
     cascade?(item: Item, ctx: EntityCtx<Item>, options: PublishCascadeOptions): { type: EntityName; id: string }[];
   };
@@ -111,7 +116,7 @@ export interface EntitySpec<Item extends { id: string } = any, Input extends obj
 
 /** What a publish call takes with the item. `includeLinked` is only meaningful for topics. */
 export interface PublishCascadeOptions {
-  /** Draft sources, perspectives, and links to topics that are already published. */
+  /** Its sources and perspectives, and links to topics that are already published: drafts and waiting edits alike. */
   includeChildren: boolean;
   /** Also publish draft topics this one links to, with their sources and perspectives, and those links. */
   includeLinked: boolean;

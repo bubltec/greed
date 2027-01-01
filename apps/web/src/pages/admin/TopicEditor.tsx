@@ -8,6 +8,7 @@ import { useSession } from '../../lib/session';
 import type { Reference, TopicInput, TopicView } from '../../lib/types';
 import { useTitle } from '../../lib/useTitle';
 import { Field, RefPicker } from './fields';
+import { EditsReview } from './EditsReview';
 import { PerspectivesPanel } from './PerspectivesPanel';
 import { TopicPublishBar } from './PublishControls';
 import { ReferencesPanel } from './ReferencesPanel';
@@ -42,6 +43,8 @@ export function TopicEditor() {
   const navigate = useNavigate();
   const [view, setView] = useState<TopicView>();
   const [error, setError] = useState<Error>();
+  // Moves when the entry's own edit is discarded, so the form starts over from the live version instead of saving the edit back.
+  const [resets, setResets] = useState(0);
   const isNew = !id;
   useTitle(isNew ? 'New entry' : view ? `Edit: ${view.topic.title}` : 'Edit');
 
@@ -78,13 +81,17 @@ export function TopicEditor() {
       </div>
 
       {view ? (
-        <TopicPublishBar view={view} onChange={setView} />
+        <>
+          <TopicPublishBar view={view} onChange={setView} />
+          <EditsReview view={view} onChange={setView} onDiscard={(type) => type === 'topic' && setResets((n) => n + 1)} />
+        </>
       ) : (
         <p className="text-sm text-steel">New entries start as drafts. Publish when they’re ready.</p>
       )}
 
       <TopicForm
-        key={view?.topic.id ?? 'new'}
+        key={`${view?.topic.id ?? 'new'}:${resets}`}
+        published={!!view && view.topic.status !== 'draft'}
         initial={view ? toInput(view) : EMPTY}
         references={view?.references ?? []}
         onSave={async (input) => {
@@ -122,11 +129,14 @@ export function TopicEditor() {
 
 function TopicForm({
   initial,
+  published,
   references,
   onSave,
   onDelete,
 }: {
   initial: TopicInput;
+  /** Live already, so a save waits for review. */
+  published: boolean;
   references: Reference[];
   /** Resolves with the saved, server-normalised input (e.g. new section ids). */
   onSave: (input: TopicInput) => Promise<TopicInput | void>;
@@ -309,6 +319,7 @@ function TopicForm({
           {busy ? 'Saving…' : 'Save entry'}
         </button>
         {saved && <span className="pixel text-[0.5rem] text-bolt">Saved</span>}
+        {published && <span className="text-xs text-slate">Saving keeps the live version as it is until you publish.</span>}
         {onDelete && (
           <button
             type="button"
