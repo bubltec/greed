@@ -1,0 +1,62 @@
+---
+description: How to build modular code: declare a concept once, derive the rest, extend by adding. SOLID as a review lens, with this repo's examples
+alwaysApply: true
+---
+
+# Modular design
+
+**The test: to add one more of something (a content type, a filter, a provider), how many
+existing functions change?** The answer should be none: you add a row or a file, and the compiler
+names anything you forgot. If you would have to search the code for the places that list the
+others, the design is wrong, even if every test passes.
+
+## Rules
+
+1.  **Declare once, derive the rest.** Facts about a concept live in one table. Types, enums, tool
+    schemas, filters, counts and loops are computed from it. Never write the same list twice.
+2.  **Don't name members of an open set in shared code.** Code that serves every content type loops
+    over the registry and asks for a trait. It doesn't destructure, chain `if`s over, or spell out
+    `references`, `perspectives`, `relations`.
+
+    ```ts
+    // No: a fourth counted type means editing this line, the check below it, and the schema.
+    const [references, perspectives, relations] = [between('References'), between('Perspectives'), between('Relations')];
+
+    // Yes: one entry per type that declares `counted`.
+    const bounds = countFilters().map(({ collection, min, max }) => ({ collection, min: optionalCount(args, min) ?? 0, ... }));
+    ```
+3.  **Extend by adding (open/closed).** A growing `if`/`switch`, or a name list beside a matching
+    record, becomes a table of `{ name: behaviour }` with the names taken from its keys
+    (`GAPS` in `mcp/gaps.ts`, `SORTS` in `browse.ts`).
+4.  **Let the compiler keep tables complete.** Use `satisfies { [K in EntityName]: ... }` or
+    `Record<Union, ...>`, so a missing row is a type error, not a silent gap.
+5.  **One reason to change (single responsibility).** Split by who would ask for the change, not by
+    what sounds related. Storage shape (`entity-defs.ts`), meaning (`content-traits.ts`) and write
+    rules (`content/entities/`) are separate for this reason. A tool file that also holds the logic
+    for one tool's growing list should give that logic its own file.
+6.  **Small, optional capabilities (interface segregation).** A type that lacks a capability leaves
+    the trait out. No stubs, no "not implemented" throws, no flags callers must check first.
+7.  **Any implementation works anywhere the contract is accepted (substitution).** Callers never test
+    which one they were given. Prefer a shared interface over inheritance.
+8.  **Depend on ports, inject the implementation (dependency inversion).** Anything that touches
+    AWS or the network comes in from outside, so tests use a fake (`InMemoryContentStore`).
+
+## Where to stop
+
+*   **This is a review lens, not a reason to rewrite.** Apply it to the code you are changing and its
+    direct duplicates. Leave stable code alone.
+*   **Two cases that differ on purpose are fine.** A rule about one type (a thesis needs no sources, a
+    relation has two ends) belongs in that type's row or spec, written plainly.
+*   **Real per-type UI is not duplication.** A source and a perspective look different, so they have
+    different components. Totals and lists across types still come from the registry.
+*   **No interface for a single implementation** unless a test needs the fake. No options nobody uses.
+*   If a table needs a second escape hatch for the same member, that member is probably not one of them.
+
+## Before you finish
+
+*   Name the next likely addition and count the edits it needs. Say the number in the summary if it
+    isn't zero beyond the new row or file.
+*   Read generated code for this first. Long functions that do several jobs, and copied lists, are
+    the faults it introduces most.
+*   Prove a registry with a member that exists only in a test (`new-entity.spec.ts`). When you add a
+    record-wide feature, add it to that spec.

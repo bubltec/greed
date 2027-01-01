@@ -1,5 +1,8 @@
 import {
   changesSince,
+  citedReferenceIds,
+  CONTENT_TRAITS,
+  ENTITY_NAMES,
   hostMatches,
   normalizeDomain,
   type Reference,
@@ -8,7 +11,6 @@ import {
   searchText,
   STATUSES,
   statusOf,
-  TEXT_TYPES,
 } from '@greed/domain';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { ContentService } from '../content/content.service.js';
@@ -71,7 +73,7 @@ export function lookupTools(content: ContentService): Tool[] {
           properties: {
             query: str('The name or phrase.'),
             match: { type: 'string', enum: ['phrase', 'words'], description: 'phrase (default): the words together, in order. words: every word somewhere in the same field.' },
-            types: { type: 'array', items: { type: 'string', enum: TEXT_TYPES }, description: 'Default all.' },
+            types: { type: 'array', items: { type: 'string', enum: ENTITY_NAMES }, description: 'Default all.' },
             status,
             ...paging('Default 50, max 200.'),
           },
@@ -86,7 +88,7 @@ export function lookupTools(content: ContentService): Tool[] {
         const found = searchText(snapshot, {
           query,
           match: optionalEnum(args, 'match', ['phrase', 'words']),
-          types: optionalEnums(args, 'types', TEXT_TYPES),
+          types: optionalEnums(args, 'types', ENTITY_NAMES),
           status: optionalEnum(args, 'status', STATUSES),
         });
         const { items, ...page } = pageOf(found, pageArgs(args, 50, 200));
@@ -145,7 +147,7 @@ export function lookupTools(content: ContentService): Tool[] {
           type: 'object',
           properties: {
             since: str('YYYY-MM-DD (midnight UTC) or an ISO time.'),
-            types: { type: 'array', items: { type: 'string', enum: TEXT_TYPES }, description: 'Default all.' },
+            types: { type: 'array', items: { type: 'string', enum: ENTITY_NAMES }, description: 'Default all.' },
             status,
             ...paging('Default 100, max 200.'),
           },
@@ -156,7 +158,7 @@ export function lookupTools(content: ContentService): Tool[] {
       run: async (args) => {
         requireString(args, 'since');
         const since = optionalSince(args, 'since')!;
-        const types = optionalEnums(args, 'types', TEXT_TYPES);
+        const types = optionalEnums(args, 'types', ENTITY_NAMES);
         const state = optionalEnum(args, 'status', STATUSES);
         const all = changesSince((await content.index(true)).snapshot, since).filter((c) => (!types || types.includes(c.type)) && (!state || c.status === state));
         const counts = { created: 0, published: 0, updated: 0 };
@@ -184,10 +186,7 @@ async function searchReferences(content: ContentService, args: Args) {
 
   const { snapshot, topicsById } = await content.index(true);
   const paywalls = (snapshot.outlets ?? []).filter((o) => o.paywall).map((o) => o.domain);
-  const citedIds = new Set([
-    ...snapshot.topics.flatMap((t) => t.sections.flatMap((s) => s.points.flatMap((p) => p.refIds))),
-    ...snapshot.perspectives.flatMap((p) => p.refIds),
-  ]);
+  const citedIds = citedReferenceIds(snapshot);
   const onSite = (r: Reference, site: string) => hostMatches(hostOf(r.url) ?? '', site);
   const hits = snapshot.references.filter((r) => {
     if ((topicId && r.topicId !== topicId) || (state && statusOf(r) !== state)) return false;
@@ -197,7 +196,7 @@ async function searchReferences(content: ContentService, args: Args) {
     if (missing.some((field) => r[field])) return false;
     if (viralClaim !== undefined && (r.viralClaim === true) !== viralClaim) return false;
     if (cited !== undefined && citedIds.has(r.id) !== cited) return false;
-    const hay = [r.label, r.url, r.excerpt, r.note, r.verdict].join(' ').toLowerCase();
+    const hay = CONTENT_TRAITS.reference.texts(r).map((t) => t.value).join(' ').toLowerCase();
     return words.every((w) => hay.includes(w));
   });
   hits.sort((a, b) => a.topicId.localeCompare(b.topicId) || a.id.localeCompare(b.id));

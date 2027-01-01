@@ -9,8 +9,8 @@ import { relationSpec } from './relation.js';
 import { topicSpec } from './topic.js';
 
 /**
- * The registry. A new content type is: a row in packages/domain/src/entity-defs.ts,
- * a DTO in content.dto.ts, a spec file here, and a line below. REST endpoints,
+ * The registry. A new content type is: a row in packages/domain/src/entity-defs.ts and
+ * one in content-traits.ts, a DTO in content.dto.ts, a spec file here, and a line below. REST endpoints,
  * validation, cascading deletes, publishing and (opt-in, via `mcp`) connector
  * tools are derived from it.
  */

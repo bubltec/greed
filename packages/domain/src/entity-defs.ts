@@ -1,11 +1,13 @@
-import type { ContentSnapshot } from './entities.js';
+import type { ContentSnapshot, Status } from './entities.js';
 
 /**
  * The persistence shape of every content type, declared once. The store adapters
  * (DynamoDB, in-memory), the snapshot loader and the BFF's generic CRUD all read
- * this table, so adding a type means adding a row here plus one spec in the BFF.
+ * this table. What a type means to a reader (its text, label, topics, citations)
+ * is its row in content-traits.ts. Lists come out in this order, and a type may
+ * only depend on types named before it.
  */
-export const ENTITY_NAMES = ['topic', 'reference', 'perspective', 'relation', 'outlet', 'attachment', 'page'] as const;
+export const ENTITY_NAMES = ['topic', 'reference', 'perspective', 'relation', 'attachment', 'outlet', 'page'] as const;
 export type EntityName = (typeof ENTITY_NAMES)[number];
 
 /** Which array of the ContentSnapshot holds the entity. */
@@ -38,7 +40,7 @@ export interface EntityDef {
 
 const topicPk = (id: string) => `TOPIC#${id}`;
 
-export const ENTITY_DEFS: Record<EntityName, EntityDef> = {
+const defs = {
   topic: {
     name: 'topic',
     collection: 'topics',
@@ -75,14 +77,6 @@ export const ENTITY_DEFS: Record<EntityName, EntityDef> = {
     address: ({ id }) => ({ PK: `REL#${id}`, SK: 'REL' }),
     owns: (sk) => sk === 'REL',
   },
-  outlet: {
-    name: 'outlet',
-    collection: 'outlets',
-    idPrefix: 'outlet',
-    lifecycle: 'status',
-    address: ({ id }) => ({ PK: `OUTLET#${id}`, SK: 'OUTLET' }),
-    owns: (sk) => sk === 'OUTLET',
-  },
   attachment: {
     name: 'attachment',
     collection: 'attachments',
@@ -93,6 +87,14 @@ export const ENTITY_DEFS: Record<EntityName, EntityDef> = {
     address: ({ id, parentId }) => ({ PK: topicPk(parentId!), SK: `ATT#${id}` }),
     owns: (sk) => sk.startsWith('ATT#'),
   },
+  outlet: {
+    name: 'outlet',
+    collection: 'outlets',
+    idPrefix: 'outlet',
+    lifecycle: 'status',
+    address: ({ id }) => ({ PK: `OUTLET#${id}`, SK: 'OUTLET' }),
+    owns: (sk) => sk === 'OUTLET',
+  },
   page: {
     name: 'page',
     collection: 'pages',
@@ -101,16 +103,34 @@ export const ENTITY_DEFS: Record<EntityName, EntityDef> = {
     address: ({ id }) => ({ PK: `PAGE#${id}`, SK: 'PAGE' }),
     owns: (sk) => sk === 'PAGE',
   },
-};
+} satisfies { [K in EntityName]: EntityDef };
+
+export const ENTITY_DEFS: Record<EntityName, EntityDef> = defs;
+
+/** The snapshot array a type lives in, and one item of it. */
+export type CollectionOf<K extends EntityName> = (typeof defs)[K]['collection'];
+export type ItemOf<K extends EntityName> = NonNullable<ContentSnapshot[CollectionOf<K>]>[number];
+
+/** Types with a draft/published flag (see STATUS_ENTITY_NAMES). */
+export type ItemType = { [K in EntityName]: (typeof defs)[K]['lifecycle'] extends 'status' ? K : never }[EntityName];
+
+/** Types that hang off one topic, and so appear on its page. */
+export type ChildName = { [K in EntityName]: (typeof defs)[K] extends { parent: 'topic' } ? K : never }[EntityName];
 
 export const ENTITY_LIST: EntityDef[] = ENTITY_NAMES.map((n) => ENTITY_DEFS[n]);
 
 /** Entities that carry a draft/published status flag. */
-export const STATUS_ENTITY_NAMES = ENTITY_LIST.filter((d) => d.lifecycle === 'status').map((d) => d.name);
+export const STATUS_ENTITY_NAMES = ENTITY_LIST.filter((d) => d.lifecycle === 'status').map((d) => d.name as ItemType);
+
+/** What generic code can rely on, whatever the type. */
+export interface AnyEntity {
+  id: string;
+  status?: Status;
+}
 
 /** All items of an entity in a snapshot. */
-export function itemsOf(snapshot: ContentSnapshot, def: EntityDef): { id: string }[] {
-  return ((snapshot[def.collection] ?? []) as { id: string }[]);
+export function itemsOf(snapshot: ContentSnapshot, def: EntityDef): AnyEntity[] {
+  return (snapshot[def.collection] ?? []) as AnyEntity[];
 }
 
 export function refOf(def: EntityDef, item: { id: string }): EntityRef {

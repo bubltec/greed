@@ -1,3 +1,4 @@
+import { childrenOf, statusOf } from '@greed/domain';
 import { useState } from 'react';
 import { DraftFlag, ErrorBox } from '../../components/bits';
 import { api } from '../../lib/api';
@@ -7,10 +8,7 @@ import type { ItemType, TopicView } from '../../lib/types';
 export function TopicPublishBar({ view, onChange }: { view: TopicView; onChange: (v: TopicView) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
-  const draftChildren =
-    view.references.filter((r) => r.status === 'draft').length +
-    view.perspectives.filter((p) => p.status === 'draft').length +
-    view.related.filter((r) => r.relation.status === 'draft').length;
+  const draftChildren = [...childrenOf(view).map((c) => c.item), ...view.related.map((r) => r.relation)].filter((i) => statusOf(i) === 'draft').length;
   const isDraft = view.topic.status === 'draft';
 
   const run = async (fn: () => Promise<unknown>) => {

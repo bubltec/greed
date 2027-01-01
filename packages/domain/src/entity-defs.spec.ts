@@ -22,7 +22,7 @@ describe('entity table', () => {
 
   it('lists every entity, and the status ones apart from versioned pages', () => {
     expect(ENTITY_LIST.map((d) => d.name)).toEqual([...ENTITY_NAMES]);
-    expect(STATUS_ENTITY_NAMES).toEqual(['topic', 'reference', 'perspective', 'relation', 'outlet', 'attachment']);
+    expect(STATUS_ENTITY_NAMES).toEqual(['topic', 'reference', 'perspective', 'relation', 'attachment', 'outlet']);
   });
 
   it('reads items and refs off a snapshot', () => {

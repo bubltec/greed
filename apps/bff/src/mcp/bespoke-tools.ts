@@ -1,12 +1,14 @@
-import { rankOutlets, type Section, type Status, STATUSES, statusOf, TOPIC_KINDS, type Topic } from '@greed/domain';
+import { rankOutlets, type Section, STATUSES, statusOf, TOPIC_KINDS, type Topic } from '@greed/domain';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { ContentService } from '../content/content.service.js';
 import { SetStatusDto, TopicInputDto } from '../content/content.dto.js';
 import { compactTopicView } from '../content/entities/compact.js';
 import { ENTITIES } from '../content/entities/index.js';
 import { ITEM_TYPES } from '../content/content.dto.js';
-import { type Args, dto, optionalBoolean, optionalCount, optionalDate, optionalEnum, optionalEnums, optionalString, pageArgs, pageOf, pick, requireString } from './args.js';
+import { type Args, dto, optionalBoolean, optionalDate, optionalEnum, optionalEnums, optionalString, pageArgs, pageOf, pick, requireString } from './args.js';
+import { countFilter, countFilterSchema } from './count-filters.js';
 import { currentInput } from './crud-tools.js';
+import { findGaps, GAP_SECTIONS } from './gaps.js';
 import { liveDocuments } from '../documents/index.js';
 import { DOCUMENT_KINDS, type DocumentKind } from '../documents/types.js';
 import { present } from '../documents/present.js';
@@ -16,10 +18,6 @@ import { liveResearch, researchTopic, suggestReferenceUrls } from '../research/r
 import type { Tool } from './tool.js';
 
 const str = (description: string) => ({ type: 'string', description });
-const count = (description: string) => ({ type: 'integer', minimum: 0, description });
-
-/** The lists find_gaps returns. */
-const GAP_SECTIONS = ['sourcesMissingUrl', 'attachmentsNeedingText', 'topicsWithoutPerspectives', 'topicsWithoutLinks', 'topicsWithoutSources'] as const;
 
 /**
  * The tools that aren't create/read/update/delete of one entity: searching,
@@ -41,12 +39,7 @@ export function bespokeTools(content: ContentService): Tool[] {
             query: str('Words to match; omit to list everything.'),
             kind: { type: 'string', enum: TOPIC_KINDS },
             status: { type: 'string', enum: STATUSES, description: 'Default both.' },
-            minReferences: count('At least this many sources.'),
-            maxReferences: count('At most this many sources.'),
-            minPerspectives: count('At least this many perspectives.'),
-            maxPerspectives: count('At most this many perspectives; 0 finds topics with none.'),
-            minRelations: count('At least this many links to other topics.'),
-            maxRelations: count('At most this many links; 1 finds topics with a single link or none.'),
+            ...countFilterSchema(),
             notLinkedTo: str('A topic id: only topics with no link to it, e.g. to check that a hub is linked from every entry that matches.'),
             compact: { type: 'boolean', description: 'Only id, title, kind, status, counts and updatedAt. Allows a higher limit.' },
             limit: { type: 'number', description: 'Default 25, max 100 (200 with compact).' },
@@ -360,12 +353,7 @@ async function search(content: ContentService, args: Args) {
   const words = (typeof args.query === 'string' ? args.query : '').toLowerCase().split(/\s+/).filter(Boolean);
   const compact = optionalBoolean(args, 'compact') ?? false;
   const status = optionalEnum(args, 'status', STATUSES);
-  const between = (key: string) => {
-    const min = optionalCount(args, `min${key}`) ?? 0;
-    const max = optionalCount(args, `max${key}`) ?? Infinity;
-    return (n: number) => n >= min && n <= max;
-  };
-  const [references, perspectives, relations] = [between('References'), between('Perspectives'), between('Relations')];
+  const countsMatch = countFilter(args);
   const index = await content.index(true);
   const hub = optionalString(args, 'notLinkedTo');
   if (hub !== undefined && !index.topicsById.has(hub)) throw new NotFoundException(`No topic "${hub}"`);
@@ -374,7 +362,7 @@ async function search(content: ContentService, args: Args) {
   const hits = index.summaries().filter((t) => {
     if (typeof args.kind === 'string' && t.kind !== args.kind) return false;
     if ((status && t.status !== status) || linkedToHub.has(t.id)) return false;
-    if (!references(t.counts.references) || !perspectives(t.counts.perspectives) || !relations(t.counts.relations)) return false;
+    if (!countsMatch(t.counts)) return false;
     const hay = `${t.id} ${t.title} ${t.summary} ${t.tags.join(' ')}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
@@ -389,30 +377,14 @@ async function search(content: ContentService, args: Args) {
 
 async function gaps(content: ContentService, args: Args) {
   const sections = optionalEnums(args, 'sections', GAP_SECTIONS) ?? GAP_SECTIONS;
-  const status = optionalEnum(args, 'status', STATUSES);
   const { limit, offset } = pageArgs(args, 100, 500);
   const index = await content.index(true);
-  const { snapshot } = index;
-  const linked = new Set(snapshot.relations.flatMap((r) => [r.fromId, r.toId]));
-  const withPerspective = new Set(snapshot.perspectives.map((p) => p.topicId));
-  const withRefs = new Set(snapshot.references.map((r) => r.topicId));
-  const inState = <T extends { status?: Status }>(items: T[]) => (status ? items.filter((i) => statusOf(i) === status) : items);
-  const topics = inState(snapshot.topics);
-  const brief = (t: Topic) => ({ id: t.id, title: t.title });
-  const lists: Record<(typeof GAP_SECTIONS)[number], unknown[]> = {
-    sourcesMissingUrl: inState(snapshot.references).filter((r) => !r.url).map((r) => ({ topicId: r.topicId, referenceId: r.id, label: r.label })),
-    attachmentsNeedingText: inState(snapshot.attachments ?? [])
-      .filter((a) => a.extractionStatus !== 'done')
-      .map((a) => ({ topicId: a.topicId, attachmentId: a.id, caption: a.caption, extraction: a.extractionStatus })),
-    topicsWithoutPerspectives: topics.filter((t) => !withPerspective.has(t.id)).map(brief),
-    topicsWithoutLinks: topics.filter((t) => !linked.has(t.id)).map(brief),
-    topicsWithoutSources: topics.filter((t) => !withRefs.has(t.id) && t.kind !== 'thesis').map(brief),
-  };
-  const longest = Math.max(0, ...sections.map((s) => lists[s].length));
+  const found = findGaps(index, sections, optionalEnum(args, 'status', STATUSES));
+  const longest = Math.max(0, ...found.map(({ items }) => items.length));
   return {
     draftsAwaitingReview: index.drafts().length,
-    counts: Object.fromEntries(sections.map((s) => [s, lists[s].length])),
+    counts: Object.fromEntries(found.map(({ section, items }) => [section, items.length])),
     nextOffset: offset + limit < longest ? offset + limit : null,
-    ...Object.fromEntries(sections.map((s) => [s, lists[s].slice(offset, offset + limit)])),
+    ...Object.fromEntries(found.map(({ section, items }) => [section, items.slice(offset, offset + limit)])),
   };
 }

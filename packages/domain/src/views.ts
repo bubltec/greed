@@ -1,14 +1,6 @@
-import {
-  type Attachment,
-  type ContentSnapshot,
-  type Perspective,
-  type Reference,
-  type Relation,
-  type Status,
-  statusOf,
-  type Topic,
-  type TopicKind,
-} from './entities.js';
+import { type ActivityType, contentTypes, type CountKey, countedTypes, historyOf, homeOf } from './content-traits.js';
+import { type ContentSnapshot, type Relation, type Status, statusOf, type Topic, type TopicKind } from './entities.js';
+import { type AnyEntity, type ChildName, type CollectionOf, ENTITY_LIST, type ItemOf, type ItemType, itemsOf } from './entity-defs.js';
 import { drafts, publishedOnly } from './publishing.js';
 
 export interface TopicSummary {
@@ -21,7 +13,7 @@ export interface TopicSummary {
   status: Status;
   createdAt: string;
   updatedAt: string;
-  counts: { references: number; perspectives: number; relations: number };
+  counts: Record<CountKey, number>;
 }
 
 export interface RelatedTopic {
@@ -31,14 +23,14 @@ export interface RelatedTopic {
   direction: 'outgoing' | 'incoming';
 }
 
-export interface TopicView {
-  topic: Topic;
-  references: Reference[];
-  perspectives: Perspective[];
-  /** Archived evidence for this topic's references. */
-  attachments: Attachment[];
-  related: RelatedTopic[];
-}
+/** A topic with everything that hangs off it, each type under its collection name, and the topics it links to. */
+export type TopicView = { topic: Topic; related: RelatedTopic[] } & { [K in ChildName as CollectionOf<K>]: ItemOf<K>[] };
+
+const childDefs = () => ENTITY_LIST.filter((d) => d.parent === 'topic');
+
+/** What hangs off a topic (not its links), with each item's type. */
+export const childrenOf = (view: TopicView): { type: ItemType; item: AnyEntity }[] =>
+  childDefs().flatMap((def) => (view as unknown as Record<string, AnyEntity[]>)[def.collection]!.map((item) => ({ type: def.name as ItemType, item })));
 
 export interface GraphView {
   nodes: { id: string; title: string; kind: TopicKind; status: Status; degree: number }[];
@@ -46,7 +38,7 @@ export interface GraphView {
 }
 
 export interface ActivityEntry {
-  type: 'topic' | 'reference' | 'perspective' | 'relation';
+  type: ActivityType;
   id: string;
   topicId: string;
   topicTitle: string;
@@ -58,10 +50,7 @@ export interface ActivityEntry {
 /** Indexes a snapshot once so each view is a lookup, not a scan. */
 export class ContentIndex {
   readonly topicsById = new Map<string, Topic>();
-  private readonly refsByTopic = new Map<string, Reference[]>();
-  private readonly perspectivesByTopic = new Map<string, Perspective[]>();
-  private readonly attachmentsByTopic = new Map<string, Attachment[]>();
-  private readonly relationsByTopic = new Map<string, Relation[]>();
+  private readonly byCollection = new Map<string, Map<string, AnyEntity[]>>();
 
   private publicIndex?: ContentIndex;
 
@@ -77,15 +66,25 @@ export class ContentIndex {
 
   constructor(readonly snapshot: ContentSnapshot) {
     for (const t of snapshot.topics) this.topicsById.set(t.id, t);
-    for (const r of snapshot.references) push(this.refsByTopic, r.topicId, r);
-    for (const p of snapshot.perspectives) push(this.perspectivesByTopic, p.topicId, p);
-    for (const a of snapshot.attachments ?? []) push(this.attachmentsByTopic, a.topicId, a);
-    for (const rel of snapshot.relations) {
-      // A relation whose other end was deleted is invisible, not an error.
-      if (!this.topicsById.has(rel.fromId) || !this.topicsById.has(rel.toId)) continue;
-      push(this.relationsByTopic, rel.fromId, rel);
-      if (rel.toId !== rel.fromId) push(this.relationsByTopic, rel.toId, rel);
+    for (const { def, traits } of contentTypes()) {
+      const byTopic = new Map<string, AnyEntity[]>();
+      for (const item of itemsOf(snapshot, def)) {
+        const on = new Set(traits.topics(item));
+        // An item whose topic was deleted (a relation's other end) is invisible, not an error.
+        if ([...on].some((id) => !this.topicsById.has(id))) continue;
+        for (const id of on) {
+          const list = byTopic.get(id);
+          if (list) list.push(item);
+          else byTopic.set(id, [item]);
+        }
+      }
+      this.byCollection.set(def.collection, byTopic);
     }
+  }
+
+  /** Items of one type that belong to a topic, in record order. */
+  private on(topicId: string, collection: string): readonly AnyEntity[] {
+    return this.byCollection.get(collection)?.get(topicId) ?? [];
   }
 
   private summaryList?: TopicSummary[];
@@ -97,6 +96,7 @@ export class ContentIndex {
   }
 
   private buildSummaries(): TopicSummary[] {
+    const counted = countedTypes();
     return this.snapshot.topics
       .map((t) => ({
         id: t.id,
@@ -108,11 +108,7 @@ export class ContentIndex {
         status: statusOf(t),
         createdAt: t.createdAt,
         updatedAt: t.updatedAt,
-        counts: {
-          references: this.refsByTopic.get(t.id)?.length ?? 0,
-          perspectives: this.perspectivesByTopic.get(t.id)?.length ?? 0,
-          relations: this.relationsByTopic.get(t.id)?.length ?? 0,
-        },
+        counts: Object.fromEntries(counted.map((c) => [c.collection, this.on(t.id, c.collection).length])) as TopicSummary['counts'],
       }))
       .sort((a, b) => a.title.localeCompare(b.title));
   }
@@ -120,7 +116,7 @@ export class ContentIndex {
   view(topicId: string): TopicView | undefined {
     const topic = this.topicsById.get(topicId);
     if (!topic) return undefined;
-    const related = (this.relationsByTopic.get(topicId) ?? []).map((relation) => {
+    const related = (this.on(topicId, 'relations') as Relation[]).map((relation) => {
       const outgoing = relation.fromId === topicId;
       const other = this.topicsById.get(outgoing ? relation.toId : relation.fromId)!;
       return {
@@ -130,13 +126,8 @@ export class ContentIndex {
       };
     });
     related.sort((a, b) => a.other.title.localeCompare(b.other.title));
-    return {
-      topic,
-      references: [...(this.refsByTopic.get(topicId) ?? [])].sort(byCreated),
-      perspectives: [...(this.perspectivesByTopic.get(topicId) ?? [])].sort(byCreated),
-      attachments: [...(this.attachmentsByTopic.get(topicId) ?? [])].sort(byCreated),
-      related,
-    };
+    const children = childDefs().map((def) => [def.collection, [...this.on(topicId, def.collection)].sort(byCreated)]);
+    return { topic, ...Object.fromEntries(children), related } as TopicView;
   }
 
   graph(): GraphView {
@@ -149,7 +140,7 @@ export class ContentIndex {
         title: t.title,
         kind: t.kind,
         status: statusOf(t),
-        degree: this.relationsByTopic.get(t.id)?.length ?? 0,
+        degree: this.on(t.id, 'relations').length,
       })),
       edges,
     };
@@ -166,57 +157,27 @@ export class ContentIndex {
   }
 
   private buildActivity(): ActivityEntry[] {
-    const title = (id: string) => this.topicsById.get(id)?.title ?? id;
-    const entries: ActivityEntry[] = [
-      ...this.snapshot.topics.map((t) => ({
-        type: 'topic' as const,
-        id: t.id,
-        topicId: t.id,
-        topicTitle: t.title,
-        label: t.title,
-        updatedAt: t.updatedAt,
-        updatedBy: t.updatedBy,
-      })),
-      ...this.snapshot.references.map((r) => ({
-        type: 'reference' as const,
-        id: r.id,
-        topicId: r.topicId,
-        topicTitle: title(r.topicId),
-        label: r.label,
-        updatedAt: r.updatedAt,
-        updatedBy: r.updatedBy,
-      })),
-      ...this.snapshot.perspectives.map((p) => ({
-        type: 'perspective' as const,
-        id: p.id,
-        topicId: p.topicId,
-        topicTitle: title(p.topicId),
-        label: p.holder,
-        updatedAt: p.updatedAt,
-        updatedBy: p.updatedBy,
-      })),
-      ...this.snapshot.relations
-        .filter((r) => this.topicsById.has(r.fromId))
-        .map((r) => ({
-          type: 'relation' as const,
-          id: r.id,
-          topicId: r.fromId,
-          topicTitle: title(r.fromId),
-          label: `→ ${title(r.toId)}`,
-          updatedAt: r.updatedAt,
-          updatedBy: r.updatedBy,
-        })),
-    ];
+    const titleOf = (id: string) => this.topicsById.get(id)?.title ?? id;
+    const entries: ActivityEntry[] = contentTypes().flatMap(({ def, traits }) => {
+      const { logged } = traits;
+      if (!logged) return [];
+      return itemsOf(this.snapshot, def)
+        .map((item) => ({ item, topicId: homeOf(def.name, item), history: historyOf(def.name, item) }))
+        .filter(({ topicId }) => this.topicsById.has(topicId))
+        .map(({ item, topicId, history }) => ({
+          type: def.name as ActivityType,
+          id: item.id,
+          topicId,
+          topicTitle: titleOf(topicId),
+          label: logged(item, titleOf),
+          updatedAt: history.updatedAt,
+          updatedBy: history.updatedBy,
+        }));
+    });
     return entries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
   }
 }
 
-function push<T>(map: Map<string, T[]>, key: string, value: T) {
-  const list = map.get(key);
-  if (list) list.push(value);
-  else map.set(key, [value]);
-}
-
-function byCreated(a: { createdAt: string }, b: { createdAt: string }) {
+function byCreated(a: any, b: any): number {
   return a.createdAt.localeCompare(b.createdAt);
 }

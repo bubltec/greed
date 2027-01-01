@@ -2,25 +2,32 @@ import 'reflect-metadata';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { IsIn, IsOptional, IsString, Length } from 'class-validator';
 import {
+  auditContent,
+  changesSince,
   type Collection,
+  CONTENT_TRAITS,
+  type ContentTraits,
   ENTITY_DEFS,
   ENTITY_LIST,
   type EntityDef,
   type EntityName,
   InMemoryContentStore,
+  searchText,
   STATUSES,
   type Status,
   type Topic,
 } from '@greed/domain';
+import { bespokeTools } from '../mcp/bespoke-tools.js';
 import { crudTools } from '../mcp/crud-tools.js';
 import { ContentService } from './content.service.js';
 import { ENTITIES, ENTITY_SPECS } from './entities/index.js';
 import { defineEntity } from './entity.js';
 
 /**
- * Proves the claim in the architecture rule: a new content type is a def row, a DTO and a spec,
- * and nothing else (service, store, cascades, MCP tools) needs to change. The two types here
- * exist only in this file; they are registered at runtime and removed afterwards.
+ * Proves the claim in the architecture rule: a new content type is a def row, a traits row, a DTO
+ * and a spec, and nothing else (service, store, cascades, MCP tools, search, audit, counts, drafts,
+ * publishing) needs to change. The two types here exist only in this file; they are registered at
+ * runtime and removed afterwards. If a change breaks this, a type has been named where a trait belongs.
  */
 
 class NoteInputDto {
@@ -37,6 +44,8 @@ interface Note {
   id: string;
   topicId: string;
   text: string;
+  /** References the note cites. */
+  refIds?: string[];
   status?: Status;
   createdAt: string;
   updatedAt: string;
@@ -62,6 +71,26 @@ const memoDef: EntityDef = {
   owns: (sk) => sk === 'MEMO',
 };
 
+const noteTraits: ContentTraits<Note> = {
+  noun: 'note',
+  topics: (n) => [n.topicId],
+  label: (n) => n.text,
+  mainField: 'text',
+  texts: (n) => [{ field: 'text', value: n.text }],
+  counted: { plural: 'notes' },
+  logged: (n) => n.text,
+  mapCitations: (n, fn) => ({ ...n, refIds: fn(n.refIds ?? []) }),
+};
+
+// Only what every type must say: it stands alone, cites nothing and isn't counted or logged.
+const memoTraits: ContentTraits<{ id: string; text: string }> = {
+  noun: 'memo',
+  topics: () => [],
+  label: (m) => m.text,
+  mainField: 'text',
+  texts: (m) => [{ field: 'text', value: m.text }],
+};
+
 // A child of a topic that opts in to MCP.
 const noteSpec = defineEntity<Note, NoteInputDto>({
   def: noteDef,
@@ -82,10 +111,12 @@ const memoSpec = defineEntity<{ id: string; text: string }, NoteInputDto>({
 
 const registry = ENTITIES as Record<string, unknown>;
 const defs = ENTITY_DEFS as Record<string, EntityDef>;
+const traits = CONTENT_TRAITS as Record<string, ContentTraits<any>>;
 
 beforeAll(() => {
   for (const [def, spec] of [[noteDef, noteSpec], [memoDef, memoSpec]] as const) {
     defs[def.name] = def;
+    traits[def.name] = def === noteDef ? noteTraits : memoTraits;
     ENTITY_LIST.push(def);
     registry[def.name] = spec;
     ENTITY_SPECS.push(spec);
@@ -95,6 +126,7 @@ beforeAll(() => {
 afterAll(() => {
   for (const def of [noteDef, memoDef]) {
     delete defs[def.name];
+    delete traits[def.name];
     delete registry[def.name];
     ENTITY_LIST.splice(ENTITY_LIST.indexOf(def), 1);
     ENTITY_SPECS.splice(ENTITY_SPECS.findIndex((s) => s.def === def), 1);
@@ -183,5 +215,64 @@ describe('a content type added from scratch', () => {
     expect(item).toMatchObject({ text: 'hi', status: 'draft' });
     await content.remove('memo' as EntityName, { id: item.id }, 'ed');
     expect(((await content.index(true)).snapshot as unknown as { memos: unknown[] }).memos).toEqual([]);
+  });
+
+  describe('reaches every record-wide feature through its traits', () => {
+    const stamp = { createdAt: at, updatedAt: at };
+    const seed = {
+      topics: [{ ...topic, status: 'published' as const }, { ...topic, id: 'u', title: 'U', status: 'published' as const }],
+      references: [{ id: 'r1', topicId: 't', label: 'NPR', ...stamp }, { id: 'r2', topicId: 't', label: 'AP', status: 'draft' as const, ...stamp }],
+      notes: [
+        { id: 'n1', topicId: 't', text: 'harbor  log', refIds: ['r1', 'r2'], status: 'published', ...stamp },
+        { id: 'n2', topicId: 't', text: 'unseen', status: 'draft', ...stamp },
+      ],
+      memos: [{ id: 'm1', text: 'harbor memo', status: 'published', ...stamp }],
+    };
+    const open = async () => {
+      const content = new ContentService(new InMemoryContentStore(seed));
+      return { content, index: await content.index(true) };
+    };
+
+    it('in search, the change list, the audit and the review queue', async () => {
+      const { snapshot } = (await open()).index;
+      expect(searchText(snapshot, { query: 'harbor' }).map((m) => `${m.topicId} ${m.type}:${m.id}`)).toEqual(['t note:n1', 'memo:m1 memo:m1']);
+      expect(changesSince(snapshot, at).map((c) => c.type)).toEqual(expect.arrayContaining(['note', 'memo']));
+      const report = auditContent(snapshot);
+      expect(report.scanned).toMatchObject({ notes: 2, memos: 1 });
+      expect(report.findings.find((f) => f.id === 'n1')).toMatchObject({ code: 'DOUBLE_SPACE', after: 'harbor log', topicTitle: 'T' });
+      expect(report.findings.find((f) => f.id === 'n2')).toMatchObject({ code: 'PUBLISHED_WITH_DRAFT_CHILD', message: expect.stringContaining('draft note') });
+      // r1 is cited only by a note, and that is enough.
+      expect(report.findings.filter((f) => f.code === 'REF_ORPHAN')).toEqual([]);
+    });
+
+    it('on the topic, in its counts, in the log and in what the public sees', async () => {
+      const { index } = await open();
+      expect(index.view('t')).toMatchObject({ notes: [{ id: 'n1' }, { id: 'n2' }] });
+      expect(index.summaries()[0]!.counts).toMatchObject({ notes: 2 });
+      expect(index.summaries()[0]!.counts).not.toHaveProperty('memos');
+      expect(index.drafts()).toContainEqual(expect.objectContaining({ type: 'note', id: 'n2', topicPublished: true }));
+      const live = index.published();
+      expect(live.view('t')).toMatchObject({ notes: [{ id: 'n1', refIds: ['r1'] }] });
+      expect(live.allActivity().map((a) => a.type)).toContain('note');
+      expect(live.allActivity().map((a) => a.type)).not.toContain('memo');
+    });
+
+    it('in search_topics, as its own min and max filter', async () => {
+      const { content } = await open();
+      const tool = bespokeTools(content).find((t) => t.definition.name === 'search_topics')!;
+      expect(tool.definition.inputSchema).toMatchObject({ properties: { minNotes: { description: 'At least this many notes.' }, maxNotes: { type: 'integer' } } });
+      expect(tool.definition.inputSchema).not.toHaveProperty('properties.minMemos');
+      expect(await tool.run({ minNotes: 1 }, 'me')).toMatchObject({ topics: [{ id: 't' }] });
+      expect(await tool.run({ maxNotes: 0 }, 'me')).toMatchObject({ topics: [{ id: 'u' }] });
+      await expect(tool.run({ minNotes: -1 }, 'me')).rejects.toThrow(/minNotes/);
+    });
+
+    it('when its topic is published, or a source it cites is deleted', async () => {
+      const { content } = await open();
+      await content.publish('topic', 't', 'me');
+      expect((await notes(content)).map((n) => n.status)).toEqual(['published', 'published']);
+      await content.remove('reference', { id: 'r1', parentId: 't' }, 'me');
+      expect((await notes(content))[0]!.refIds).toEqual(['r2']);
+    });
   });
 });
