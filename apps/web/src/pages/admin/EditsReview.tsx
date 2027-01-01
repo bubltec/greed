@@ -120,7 +120,7 @@ const CONTEXT = 240;
 const nearEnd = (s: string) => (s.length > CONTEXT ? `…${s.slice(-CONTEXT)}` : s);
 const nearStart = (s: string) => (s.length > CONTEXT ? `${s.slice(0, CONTEXT)}…` : s);
 
-const FIELD: Record<string, string> = { refIds: 'sources cited', referenceId: 'source', fromId: 'from', toId: 'to', url: 'URL', disputed: 'note' };
+const FIELD: Record<string, string> = { refIds: 'sources cited', referenceId: 'source', fromId: 'from', toId: 'to', url: 'URL', disputed: 'note', asOf: 'as-of date' };
 
 /** `sections.0.points.2.text` reads "section 1, point 3, text". */
 const fieldName = (path: string) =>

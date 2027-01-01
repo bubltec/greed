@@ -49,6 +49,11 @@ export interface Point {
   text: string;
   /** Ids of this topic's References that back this point. */
   refIds: string[];
+  /**
+   * YYYY-MM-DD this was last confirmed to be true, for a point that can stop being true (a pending
+   * case, a running total, who holds a post). A finished event needs none.
+   */
+  asOf?: string;
 }
 
 export interface Section {

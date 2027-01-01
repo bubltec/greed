@@ -211,7 +211,7 @@ function topicText(view: TopicView, titles: Map<string, string>): string {
   const { topic, references, perspectives, attachments, related } = view;
   const parts = [`${topic.title}`, `${KIND_LABEL[topic.kind]}`, plain(topic.summary, titles)];
   for (const section of topic.sections) {
-    const points = section.points.map((p) => plain(p.text, titles)).filter(Boolean);
+    const points = section.points.map((p) => `${plain(p.text, titles)}${p.asOf ? ` (as of ${p.asOf})` : ''}`).filter(Boolean);
     if (section.label || points.length) parts.push([section.label, ...points].filter(Boolean).join('\n'));
   }
   if (perspectives.length) {

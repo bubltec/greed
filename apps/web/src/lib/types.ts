@@ -33,7 +33,7 @@ export interface TopicInput {
   kind: TopicKind;
   title: string;
   summary: string;
-  sections: { id?: string; label: string; points: { text: string; refIds: string[] }[] }[];
+  sections: { id?: string; label: string; points: { text: string; refIds: string[]; asOf?: string | null }[] }[];
   disputed: string;
   notes: string;
   tags: string[];

@@ -93,6 +93,7 @@ export function bespokeTools(content: ContentService): Tool[] {
         const added = (Array.isArray(args.points) ? args.points : []).map((p) => ({
           text: (p as Args).text as string,
           refIds: ((p as Args).refIds ?? []) as string[],
+          asOf: (p as Args).asOf as string | undefined,
         }));
         if (added.length === 0) throw new BadRequestException('points must not be empty');
         const sections: Section[] = topic.sections.some((s) => s.label === label)
@@ -345,6 +346,7 @@ function pointsSchema(docs: Record<string, string>) {
       properties: {
         text: str(docs['sections.points.text']!),
         refIds: { type: 'array', items: { type: 'string' }, description: docs['sections.points.refIds'] },
+        asOf: str(docs['sections.points.asOf']!),
       },
       required: ['text'],
     },

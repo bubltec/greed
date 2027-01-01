@@ -1,4 +1,5 @@
 import { citedReferenceIds, CONTENT_TRAITS, headingOf, perCollection, type TextValue } from './content-traits.js';
+import { canGoStale, daysSince } from './points.js';
 import { statusOf, type ContentSnapshot, type Perspective, type Reference, type Status, type Topic } from './entities.js';
 import { type Collection, ENTITY_LIST, type EntityName, itemsOf } from './entity-defs.js';
 
@@ -12,7 +13,8 @@ import { type Collection, ENTITY_LIST, type EntityName, itemsOf } from './entity
  *   a repaired `after` value when the repair is unambiguous;
  * - structure: uncited points, orphaned references, near-duplicate
  *   perspectives, published topics whose draft children stay invisible;
- * - staleness: "as of" dates and pending language older than a threshold.
+ * - staleness: points whose `asOf` is older than a threshold, points that can go stale and
+ *   have none, and old "as of" dates and pending language in the other fields.
  *
  * Prose fields support only `**bold**`, `[text](url)` and `[[topic-id]]`
  * (site pages add the Markdown subset in pages.ts); URLs are never treated
@@ -40,6 +42,7 @@ export const AUDIT_CODES = [
   'PERSPECTIVE_NEAR_DUP',
   'PUBLISHED_WITH_DRAFT_CHILD',
   'STALE_DATE',
+  'POINT_NO_DATE',
 ] as const;
 export type AuditCode = (typeof AUDIT_CODES)[number];
 
@@ -407,6 +410,17 @@ export function auditContent(snapshot: ContentSnapshot, options: AuditOptions = 
           });
         }
       }
+      t.sections.forEach((s, si) =>
+        s.points.forEach((p, pi) => {
+          const at = { category: 'staleness', type: 'topic', id: t.id, topicId: t.id, topicTitle: t.title } as const;
+          const field = `sections.${si}.points.${pi}`;
+          if (p.asOf && daysSince(p.asOf, now) > staleDays) {
+            push({ ...at, code: 'STALE_DATE', confidence: 'medium', field: `${field}.asOf`, before: `${p.asOf}: ${p.text}`, message: `Last confirmed ${p.asOf}, ${daysSince(p.asOf, now)} days ago` });
+          } else if (!p.asOf && canGoStale(p.text)) {
+            push({ ...at, code: 'POINT_NO_DATE', confidence: 'low', field: `${field}.text`, before: p.text, message: 'This can stop being true and has no as-of date' });
+          }
+        }),
+      );
     }
   }
 

@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { documentTitle, isWaiting, metaDescription, NOT_FOUND_LEAD } from '@greed/domain';
 import { ErrorBox, KindBadge, Loading, RichText, SectionTitle, StateFlag } from '../components/bits';
 import { ApiError, api } from '../lib/api';
-import { formatDate, RELATION_LABEL, STANCE_COLOR, STANCE_LABEL } from '../lib/labels';
+import { formatDate, formatDay, RELATION_LABEL, STANCE_COLOR, STANCE_LABEL } from '../lib/labels';
 import { usePreview } from '../lib/preview';
 import { useSession } from '../lib/session';
 import type { Attachment, RelatedTopic, TopicView } from '../lib/types';
@@ -107,6 +107,7 @@ function TopicBody({ view, titles }: { view: TopicView; titles: Map<string, stri
                 <li key={i} className="prose-body border-l-2 border-deep pl-4 text-snow">
                   <RichText text={point.text} titles={titles} />
                   {cite(point.refIds)}
+                  {point.asOf && <span className="ml-2 text-xs whitespace-nowrap text-slate">as of {formatDay(point.asOf)}</span>}
                 </li>
               ))}
             </ul>
