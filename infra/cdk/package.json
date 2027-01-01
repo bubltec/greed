@@ -14,7 +14,7 @@
   "dependencies": {
     "@aws-sdk/client-bedrock-agentcore-control": "3.1136.0",
     "@bubltec/mycota-cdk": "1.0.1",
-    "aws-cdk-lib": "2.270.0",
+    "aws-cdk-lib": "2.280.1",
     "constructs": "10.8.1",
     "source-map-support": "0.5.21"
   },
@@ -22,8 +22,8 @@
     "@greed/bff": "workspace:*",
     "@greed/config": "workspace:*",
     "@greed/web": "workspace:*",
-    "@types/node": "26.6.2",
-    "aws-cdk": "2.1142.0",
+    "@types/node": "26.6.12",
+    "aws-cdk": "2.1153.0",
     "esbuild": "0.28.2",
     "tsx": "4.23.13",
     "typescript": "7.0.2",

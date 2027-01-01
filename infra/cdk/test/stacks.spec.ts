@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as cdk from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
@@ -22,6 +23,17 @@ function synth(envName: 'dev' | 'prod') {
 
 describe('GreedProd', () => {
   const { data, api, web } = synth('prod');
+
+  it('runs our Lambdas on the .nvmrc major, from a stable, dated image', () => {
+    const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
+    const major = read('.nvmrc').trim().split('.')[0];
+    api.hasResourceProperties('AWS::Lambda::Function', {
+      Description: Match.stringLikeRegexp('^Pin the prod web-search target'),
+      Runtime: `nodejs${major}.x`,
+    });
+    // e.g. 26.2026.12.17.23: never `26-preview`, which has no SLA, nor a floating tag.
+    expect(read('apps/bff/Dockerfile')).toMatch(new RegExp(`^FROM public\\.ecr\\.aws/lambda/nodejs:${major}(\\.\\d+){4}$`, 'm'));
+  });
 
   it('protects prod content', () => {
     data.hasResourceProperties('AWS::DynamoDB::Table', {
