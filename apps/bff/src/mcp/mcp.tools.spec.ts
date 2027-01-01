@@ -48,6 +48,153 @@ describe('search_topics and find_gaps', () => {
     expect(gaps.topicsWithoutPerspectives.map((t: { id: string }) => t.id)).toEqual([a.id, 'thesis']);
     expect(gaps.topicsWithoutLinks).toHaveLength(2);
     expect(gaps.draftsAwaitingReview).toBe(3);
+    expect(gaps.counts).toEqual({ sourcesMissingUrl: 1, attachmentsNeedingText: 0, topicsWithoutPerspectives: 2, topicsWithoutLinks: 2, topicsWithoutSources: 0 });
+    expect(gaps.nextOffset).toBeNull();
+  });
+
+  it('pages through every topic, with a compact form', async () => {
+    for (const t of ['Ant', 'Bee', 'Cat']) await topic(t);
+    const first = await run('search_topics', { limit: 2, compact: true });
+    expect(first).toMatchObject({ total: 3, offset: 0, nextOffset: 2 });
+    expect(first.topics[0]).toEqual({
+      id: 'ant', title: 'Ant', kind: 'case', status: 'draft', counts: { references: 0, perspectives: 0, relations: 0 }, updatedAt: expect.any(String),
+    });
+    const rest = await run('search_topics', { limit: 2, offset: first.nextOffset, compact: true });
+    expect(rest).toMatchObject({ total: 3, offset: 2, nextOffset: null });
+    expect([...first.topics, ...rest.topics].map((t: { id: string }) => t.id)).toEqual(['ant', 'bee', 'cat']);
+    expect(await run('search_topics', { offset: 50 })).toMatchObject({ total: 3, nextOffset: null, topics: [] });
+  });
+
+  it('filters topics by status, counts, and links to a hub', async () => {
+    const [hub, a, b] = [await topic('Hub'), await topic('Ant'), await topic('Bee')];
+    await run('link_topics', { fromId: a.id, toId: hub.id, kind: 'related', note: '' });
+    await run('add_reference', { topicId: a.id, label: 'NPR' });
+    await run('add_perspective', { topicId: b.id, stance: 'critic', holder: 'X', body: 'Y' });
+    await run('publish_topic', { topicId: b.id });
+    const found = async (args: Record<string, unknown>) => (await run('search_topics', args)).topics.map((t: { id: string }) => t.id);
+    expect(await found({ status: 'published' })).toEqual(['bee']);
+    expect(await found({ minReferences: 1 })).toEqual(['ant']);
+    expect(await found({ maxReferences: 0, maxPerspectives: 0 })).toEqual(['hub']);
+    expect(await found({ minPerspectives: 1 })).toEqual(['bee']);
+    expect(await found({ maxRelations: 0 })).toEqual(['bee']);
+    expect(await found({ minRelations: 1, maxRelations: 1 })).toEqual(['ant', 'hub']);
+    expect(await found({ notLinkedTo: hub.id })).toEqual(['bee']);
+    await expect(found({ notLinkedTo: 'nope' })).rejects.toThrow(/No topic/);
+    // A filter that can't be read is refused, not dropped: the wrong list would look right.
+    await expect(found({ minReferences: '1' })).rejects.toThrow(/whole number/);
+    await expect(found({ maxRelations: -1 })).rejects.toThrow(/whole number/);
+    await expect(found({ status: 'live' })).rejects.toThrow(/status must be one of/);
+  });
+
+  it('returns only the gap lists asked for, by status, a page at a time', async () => {
+    for (const t of ['Ant', 'Bee', 'Cat']) await topic(t);
+    await run('publish_topic', { topicId: 'ant' });
+    const first = await run('find_gaps', { sections: ['topicsWithoutLinks'], limit: 2 });
+    expect(Object.keys(first)).toEqual(['draftsAwaitingReview', 'counts', 'nextOffset', 'topicsWithoutLinks']);
+    expect(first).toMatchObject({ counts: { topicsWithoutLinks: 3 }, nextOffset: 2 });
+    const rest = await run('find_gaps', { sections: ['topicsWithoutLinks'], limit: 2, offset: 2 });
+    expect(rest.nextOffset).toBeNull();
+    expect([...first.topicsWithoutLinks, ...rest.topicsWithoutLinks]).toHaveLength(3);
+    expect((await run('find_gaps', { status: 'published' })).topicsWithoutSources).toEqual([{ id: 'ant', title: 'Ant' }]);
+    await expect(run('find_gaps', { sections: ['nope'] })).rejects.toThrow(/sections must be chosen/);
+  });
+});
+
+describe('search_references', () => {
+  const cite = async (topicId: string, label: string, extra: Record<string, unknown> = {}) => (await run('add_reference', { topicId, label, ...extra })).added.id as string;
+  const ids = async (args: Record<string, unknown>) => (await run('search_references', args)).references.map((r: { referenceId: string }) => r.referenceId).sort();
+
+  it('finds every citation of an outlet or page, across topics', async () => {
+    const [a, b] = [await topic('Alpha'), await topic('Beta')];
+    const one = await cite(a.id, 'Sun', { url: 'https://www.washingtonsun.com/x/?utm=1' });
+    const two = await cite(b.id, 'Sun again', { url: 'http://washingtonsun.com/x' });
+    const sub = await cite(b.id, 'Sun blog', { url: 'https://blog.washingtonsun.com/y' });
+    await cite(b.id, 'Lookalike', { url: 'https://notwashingtonsun.com/x' });
+    await cite(b.id, 'No link');
+    const found = await run('search_references', { domain: 'https://WashingtonSun.com/' });
+    expect(found).toMatchObject({ total: 3, topics: 2, nextOffset: null, domains: { 'washingtonsun.com': 2, 'blog.washingtonsun.com': 1 } });
+    expect(await ids({ domain: 'washingtonsun.com' })).toEqual([one, two, sub].sort());
+    expect(await ids({ url: 'https://washingtonsun.com/x/' })).toEqual([one, two].sort());
+    expect(await ids({ topicId: a.id })).toEqual([one]);
+    await expect(ids({ url: 'not a url' })).rejects.toThrow(/http\(s\) URL/);
+    await expect(ids({ domain: 'nope' })).rejects.toThrow(/Not a domain/);
+  });
+
+  it('filters by words, missing fields, paywall, viral claim, status and whether anything cites it', async () => {
+    await run('create_outlet', { name: 'CNN', domain: 'cnn.com', paywall: true, accuracy: 'high', bias: 'low', oneSided: false, factual: 'high' });
+    const a = await topic('Alpha');
+    const full = await cite(a.id, 'NPR', { url: 'https://npr.org/1', excerpt: `He said so. ${'x'.repeat(200)}`, publishedOn: '2026-12-01', note: 'Archived copy' });
+    const walled = await cite(a.id, 'CNN', { url: 'https://edition.cnn.com/2' });
+    const claim = await cite(a.id, 'Viral post', { viralClaim: true, verdict: 'No record of it' });
+    await run('add_points', { topicId: a.id, sectionLabel: 'Facts', points: [{ text: 'One.', refIds: [full] }] });
+    await run('add_perspective', { topicId: a.id, stance: 'critic', holder: 'X', body: 'Y', refIds: [walled] });
+    await run('set_status', { status: 'published', items: [{ type: 'reference', id: full }] });
+
+    const [row] = (await run('search_references', { query: 'archived SAID' })).references;
+    expect(row).toMatchObject({ referenceId: full, topicId: a.id, topicTitle: 'Alpha', status: 'published', cited: true, excerptChars: 212, note: 'Archived copy' });
+    expect(row.excerpt).toHaveLength(160);
+    expect(await ids({ missing: ['excerpt'] })).toEqual([walled, claim].sort());
+    expect(await ids({ missing: ['excerpt', 'url'] })).toEqual([claim]);
+    expect(await ids({ paywalled: true })).toEqual([walled]);
+    expect(await ids({ paywalled: false })).toEqual([full, claim].sort());
+    expect(await ids({ viralClaim: true })).toEqual([claim]);
+    expect(await ids({ cited: false })).toEqual([claim]);
+    expect(await ids({ status: 'published' })).toEqual([full]);
+    expect(await run('search_references', { limit: 1 })).toMatchObject({ total: 3, nextOffset: 1 });
+    await expect(ids({ missing: ['label'] })).rejects.toThrow(/missing must be chosen/);
+    await expect(ids({ cited: 'yes' })).rejects.toThrow(/true or false/);
+  });
+});
+
+describe('search_text, list_relations and list_changes', () => {
+  it('searches points and notes, one line per field', async () => {
+    const a = await topic('Alpha', { notes: 'Call Jane Roe. Jane Roe knows.' });
+    await run('add_points', { topicId: a.id, sectionLabel: 'Facts', points: [{ text: 'Jane Roe paid.' }] });
+    const found = await run('search_text', { query: 'jane roe' });
+    expect(found).toEqual({
+      total: 2, offset: 0, nextOffset: null,
+      lines: ['alpha | topic:alpha | sections.0.points.0.text | draft | Jane Roe paid.', 'alpha | topic:alpha | notes | draft | Call Jane Roe. Jane Roe knows. (2 matches)'],
+    });
+    expect((await run('search_text', { query: 'jane roe', types: ['reference'] })).total).toBe(0);
+    expect((await run('search_text', { query: 'paid jane', match: 'words' })).total).toBe(1);
+    await expect(run('search_text', { query: '  ' })).rejects.toThrow(/query is required/);
+    await expect(run('search_text', { query: 'x', match: 'fuzzy' })).rejects.toThrow(/match must be one of/);
+    await expect(run('search_text', { query: 'x', types: 'topic' })).rejects.toThrow(/types must be chosen/);
+  });
+
+  it('lists links with both ends, and narrows them', async () => {
+    const [a, b, c] = [await topic('Ant'), await topic('Bee'), await topic('Cat')];
+    await run('link_topics', { fromId: b.id, toId: c.id, kind: 'cause-effect', note: 'Led to it', provenance: 'sourced' });
+    await run('link_topics', { fromId: a.id, toId: b.id, kind: 'related', note: '' });
+    const all = await run('list_relations');
+    expect(all).toMatchObject({ total: 2, nextOffset: null });
+    expect(all.relations[1]).toEqual({
+      relationId: expect.any(String), from: { id: 'bee', title: 'Bee' }, to: { id: 'cat', title: 'Cat' }, kind: 'cause-effect', provenance: 'sourced', status: 'draft', note: 'Led to it',
+    });
+    expect((await run('list_relations', { topicId: b.id })).total).toBe(2);
+    expect((await run('list_relations', { topicId: a.id })).total).toBe(1);
+    expect((await run('list_relations', { kind: 'cause-effect' })).total).toBe(1);
+    expect((await run('list_relations', { provenance: 'inferred' })).total).toBe(1);
+    expect((await run('list_relations', { status: 'published' })).total).toBe(0);
+    await expect(run('list_relations', { topicId: 'nope' })).rejects.toThrow(/No topic/);
+  });
+
+  it('lists what changed since a date', async () => {
+    const a = await topic('Alpha');
+    await run('add_reference', { topicId: a.id, label: 'NPR' });
+    await run('publish_topic', { topicId: a.id, includeChildren: false });
+    const found = await run('list_changes', { since: '2020-01-01' });
+    expect(found).toMatchObject({ since: '2020-01-01T00:00:00.000Z', total: 2, counts: { created: 2, published: 1, updated: 0 } });
+    expect((await run('list_changes', { since: '2020-01-01', types: ['topic'] })).changes).toMatchObject([{ type: 'topic', id: a.id, changes: ['created', 'published'] }]);
+    expect((await run('list_changes', { since: '2020-01-01', status: 'draft' })).changes).toMatchObject([{ type: 'reference', label: 'NPR' }]);
+    expect((await run('list_changes', { since: '2999-01-01T00:00:00Z' })).total).toBe(0);
+    await expect(run('list_changes')).rejects.toThrow(/since is required/);
+    for (const since of ['last friday', '2026-13-45', '2026']) await expect(run('list_changes', { since })).rejects.toThrow(/since must be/);
+  });
+
+  it('are all read-only', () => {
+    const tools = mcp.listTools().filter((t) => ['search_references', 'search_text', 'list_relations', 'list_changes'].includes(t.name));
+    expect(tools.map((t) => t.annotations)).toEqual(Array.from({ length: 4 }, () => ({ readOnlyHint: true })));
   });
 });
 
@@ -246,6 +393,17 @@ describe('audit_links', () => {
     const onlyMoved = await check({ codes: ['LINK_MOVED'] });
     expect(onlyMoved.lines).toEqual([]);
     expect(onlyMoved.counts).toEqual({ LINK_BROKEN: 2 }); // counts show everything found; lines are filtered
+  });
+
+  it('rechecks only what is new or changed, or one site', async () => {
+    const a = await topic('Alpha');
+    await cite(a.id, 'Senate', 'https://www.epw.senate.gov/x');
+    await cite(a.id, 'Other', 'https://example.com/x');
+    expect((await check({ domain: 'senate.gov' })).totalUrls).toBe(1);
+    expect(asked).toEqual(['https://www.epw.senate.gov/x']);
+    expect((await check({ since: '2020-01-01' })).totalUrls).toBe(2);
+    expect((await check({ since: '2999-01-01' })).totalUrls).toBe(0);
+    await expect(check({ since: 'friday' })).rejects.toThrow(/since must be/);
   });
 
   it('flags a cited paywalled outlet without requesting it', async () => {

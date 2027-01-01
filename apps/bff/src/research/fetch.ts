@@ -109,7 +109,13 @@ function normalize(u: URL): string {
   return `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.replace(/\/+$/, '')}`;
 }
 
-function normalizeText(raw: string): string | undefined {
+/** The host of a stored URL, or undefined when it isn't an http(s) address. */
+export function hostOf(raw: string | undefined): string | undefined {
+  return raw ? parseHttpUrl(raw)?.hostname : undefined;
+}
+
+/** One key per page, so two spellings of the same address compare equal. */
+export function normalizeText(raw: string): string | undefined {
   const u = parseHttpUrl(raw);
   return u ? normalize(u) : undefined;
 }

@@ -96,3 +96,15 @@ export {
   rankOutlets,
   type OutletSearchLists,
 } from './outlets.js';
+export {
+  TEXT_TYPES,
+  changesSince,
+  searchText,
+  textFields,
+  type ChangeEntry,
+  type ChangeKind,
+  type TextField,
+  type TextMatch,
+  type TextSearch,
+  type TextType,
+} from './lookup.js';

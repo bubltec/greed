@@ -11,7 +11,7 @@ import {
 import { BadRequestException } from '@nestjs/common';
 import type { ContentService } from '../content/content.service.js';
 import { ENTITIES } from '../content/entities/index.js';
-import { type Args, dto, optionalString } from './args.js';
+import { type Args, clamp, dto, optionalString } from './args.js';
 import { currentInput } from './crud-tools.js';
 import type { Tool } from './tool.js';
 
@@ -96,12 +96,6 @@ export function auditTools(content: ContentService): Tool[] {
       run: async (args, by) => applyFixes(content, auditArgs(args), clamp(args.limit, 50, 1, 200), by),
     },
   ];
-}
-
-function clamp(value: unknown, fallback: number, min: number, max: number): number {
-  const n = Number(value);
-  if (value === undefined || !Number.isFinite(n)) return fallback;
-  return Math.min(Math.max(Math.trunc(n), min), max);
 }
 
 function auditArgs(args: Args): AuditArgs {

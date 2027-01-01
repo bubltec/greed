@@ -66,76 +66,48 @@ export interface DraftEntry {
   updatedBy?: string;
 }
 
-/** Everything still in draft, newest first: the review queue. */
-export function drafts(snapshot: ContentSnapshot): DraftEntry[] {
+interface ItemRow {
+  status?: 'draft' | 'published';
+  createdAt: string;
+  updatedAt: string;
+  publishedAt?: string;
+}
+
+/** Every item that carries a status, beside the line the editor's lists show for it. */
+export function itemEntries(snapshot: ContentSnapshot): { item: ItemRow; entry: DraftEntry }[] {
   const topics = new Map(snapshot.topics.map((t) => [t.id, t]));
   const title = (id: string) => topics.get(id)?.title ?? id;
   const topicPublished = (id: string) => {
     const t = topics.get(id);
     return !!t && published(t);
   };
-  const draft = (x: { status?: 'draft' | 'published' }) => !published(x);
-  const entries: DraftEntry[] = [
-    ...snapshot.topics.filter(draft).map((t) => ({
-      type: 'topic' as const,
-      id: t.id,
-      topicId: t.id,
-      topicTitle: t.title,
-      topicPublished: false,
-      label: t.title,
-      updatedAt: t.updatedAt,
-      updatedBy: t.updatedBy,
-    })),
-    ...snapshot.references.filter(draft).map((r) => ({
-      type: 'reference' as const,
-      id: r.id,
-      topicId: r.topicId,
-      topicTitle: title(r.topicId),
-      topicPublished: topicPublished(r.topicId),
-      label: r.label,
-      updatedAt: r.updatedAt,
-      updatedBy: r.updatedBy,
-    })),
-    ...snapshot.perspectives.filter(draft).map((p) => ({
-      type: 'perspective' as const,
-      id: p.id,
-      topicId: p.topicId,
-      topicTitle: title(p.topicId),
-      topicPublished: topicPublished(p.topicId),
-      label: `${p.stance}: ${p.holder}`,
-      updatedAt: p.updatedAt,
-      updatedBy: p.updatedBy,
-    })),
-    ...(snapshot.attachments ?? []).filter(draft).map((a) => ({
-      type: 'attachment' as const,
-      id: a.id,
-      topicId: a.topicId,
-      topicTitle: title(a.topicId),
-      topicPublished: topicPublished(a.topicId),
-      label: a.caption,
-      updatedAt: a.updatedAt,
-      updatedBy: a.updatedBy,
-    })),
-    ...snapshot.relations.filter(draft).map((r) => ({
-      type: 'relation' as const,
-      id: r.id,
-      topicId: r.fromId,
-      topicTitle: title(r.fromId),
-      topicPublished: topicPublished(r.fromId) && topicPublished(r.toId),
-      label: `${r.kind} → ${title(r.toId)}`,
-      updatedAt: r.updatedAt,
-      updatedBy: r.updatedBy,
-    })),
-    ...(snapshot.outlets ?? []).filter(draft).map((o) => ({
-      type: 'outlet' as const,
-      id: o.id,
-      topicId: `outlet:${o.id}`,
-      topicTitle: o.name,
-      topicPublished: true,
-      label: o.paywall ? `${o.name} (paywalled)` : o.name,
-      updatedAt: o.updatedAt,
-      updatedBy: o.updatedBy,
-    })),
+  const row = (type: ItemType, item: ItemRow & { id: string; updatedBy?: string }, rest: Omit<DraftEntry, 'type' | 'id' | 'updatedAt' | 'updatedBy'>) => ({
+    item,
+    entry: { type, id: item.id, ...rest, updatedAt: item.updatedAt, updatedBy: item.updatedBy },
+  });
+  const child = (topicId: string) => ({ topicId, topicTitle: title(topicId), topicPublished: topicPublished(topicId) });
+  return [
+    ...snapshot.topics.map((t) => row('topic', t, { ...child(t.id), label: t.title })),
+    ...snapshot.references.map((r) => row('reference', r, { ...child(r.topicId), label: r.label })),
+    ...snapshot.perspectives.map((p) => row('perspective', p, { ...child(p.topicId), label: `${p.stance}: ${p.holder}` })),
+    ...(snapshot.attachments ?? []).map((a) => row('attachment', a, { ...child(a.topicId), label: a.caption })),
+    ...snapshot.relations.map((r) =>
+      row('relation', r, {
+        ...child(r.fromId),
+        topicPublished: topicPublished(r.fromId) && topicPublished(r.toId),
+        label: `${r.kind} → ${title(r.toId)}`,
+      }),
+    ),
+    ...(snapshot.outlets ?? []).map((o) =>
+      row('outlet', o, { topicId: `outlet:${o.id}`, topicTitle: o.name, topicPublished: true, label: o.paywall ? `${o.name} (paywalled)` : o.name }),
+    ),
   ];
-  return entries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+/** Everything still in draft, newest first: the review queue. */
+export function drafts(snapshot: ContentSnapshot): DraftEntry[] {
+  return itemEntries(snapshot)
+    .filter(({ item }) => !published(item))
+    .map(({ entry }) => entry)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
