@@ -59,6 +59,17 @@ context window and will not finish — do not do it.
   `LINK_PAYWALLED` flags a cited paywalled outlet; `LINK_UNCHECKED` is a URL it
   will not request (private address, odd port). It never edits content.
 
+## Checking points against their sources
+
+- `check_points` puts each point beside the saved text of its sources. Start with
+  `flags: ["NOT_IN_SOURCE"]`, then `["NO_SOURCE_TEXT"]`; for a regular check, pass
+  `asOfBefore` to get the dated points that are due.
+- Read both sides yourself. A flag is a lead: the saved excerpt may just be short, so open
+  the page with `fetch_source` or `read_document` before calling a point wrong. A point
+  with no flag can still overstate its source.
+- When a point is confirmed and it is one that can change, record it with `date_points`.
+  Never date a point you did not check. Propose any rewording to the user first.
+
 ## Looking things up across the record
 
 - `search_text` finds a name or phrase anywhere, `search_references` lists sources by
@@ -82,9 +93,11 @@ context window and will not finish — do not do it.
   merging is the user's call), `PUBLISHED_WITH_DRAFT_CHILD` (the child is
   invisible to readers; ask whether to publish it with `set_status` or
   leave it in the review queue).
-- **Staleness (never auto-fixed):** `STALE_DATE` — an "as of" date or
-  pending/trial language older than `staleDays` (default 90; pass it when
-  the user gives a horizon). Verify against a fresh source with
+- **Staleness (never auto-fixed):** `STALE_DATE` — a point whose as-of date is
+  older than `staleDays` (default 90; pass it when the user gives a horizon),
+  which is exact, or an "as of" date or pending/trial language in another
+  field, which is a guess from wording (`low`). `POINT_NO_DATE` — a point that
+  can stop being true and has no as-of date. Verify against a fresh source with
   `research_topic` or `search_documents` before suggesting an update;
   a stale flag is a prompt to check, not proof the text is wrong.
 

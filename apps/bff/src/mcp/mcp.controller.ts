@@ -18,7 +18,7 @@ const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const SERVER_INFO = { name: 'greed', title: 'GREED', version: '1.0.0' };
 const INSTRUCTIONS =
   'GREED is a sourced, cross-linked record of power, money and oversight. Search before creating to avoid duplicates. ' +
-  'Every factual point should cite a reference; note the main denial or open question in one sentence in `disputed`; add perspectives for ' +
+  'Every factual point should cite a reference, and one that can stop being true (a pending case, a running total) should carry asOf, the day it was last confirmed; note the main denial or open question in one sentence in `disputed`; add perspectives for ' +
   'each side, attributed to who holds them; link related topics with the most specific kind that fits. ' +
   'Everything you create is a draft until published, and an edit to something published waits the same way while readers keep seeing the live version. Do not publish unless the user asks; tell them what is waiting in drafts. ' +
   'To research a topic, call research_topic. It searches the trust catalog and skips paywalled outlets. ' +

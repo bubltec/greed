@@ -968,3 +968,98 @@ describe('argument helpers and schema generation', () => {
     expect(dtoKeys(TopicInputDto)).toEqual(expect.arrayContaining(['id', 'kind', 'status']));
   });
 });
+
+describe('checking and dating points', () => {
+  const [PENDING, FINE] = ['The appeal is pending.', 'It fined 12 firms.'];
+  const today = () => new Date().toISOString().slice(0, 10);
+  const setup = async (title = 'Alpha') => {
+    const a = await topic(title);
+    const ref = (await run('add_reference', { topicId: a.id, label: 'AP', url: 'https://apnews.com/x', excerpt: 'Ten firms were fined; an appeal followed.' })).added.id as string;
+    await run('add_points', { topicId: a.id, sectionLabel: 'Now', points: [{ text: PENDING, refIds: [ref] }, { text: FINE, refIds: [ref] }, { text: 'No source yet.' }] });
+    return { a, ref };
+  };
+  const check = async (args: Record<string, unknown> = {}) => run('check_points', args);
+  const dates = async (id: string) => ((await content.find('topic', id)) as any).sections.flatMap((s: any) => s.points.map((p: any) => p.asOf));
+  const keyOf = async (id: string, text: string) => (await check({ topicId: id })).points.find((p: { text: string }) => p.text === text).key as string;
+
+  it('shows each point beside the text of its sources, and what that text does not show', async () => {
+    const { a, ref } = await setup();
+    const all = await check({ topicId: a.id });
+    expect(all).toMatchObject({ total: 3, nextOffset: null, counts: { NO_SOURCE: 1, NO_SOURCE_TEXT: 0, NOT_IN_SOURCE: 1, NO_DATE: 1 } });
+    expect(all.points[1]).toMatchObject({
+      topicId: a.id, topicTitle: 'Alpha', status: 'draft', section: 'Now', text: FINE, flags: ['NOT_IN_SOURCE'], notInSource: ['12'],
+      sources: [{ referenceId: ref, label: 'AP', url: 'https://apnews.com/x', texts: [{ text: 'Ten firms were fined; an appeal followed.' }] }],
+    });
+    expect(all.points[0]).not.toHaveProperty('notInSource');
+  });
+
+  it('goes through the record by flag, status and page', async () => {
+    const { a } = await setup();
+    await setup('Beta');
+    await run('publish_topic', { topicId: a.id });
+    expect((await check({ flags: ['NO_SOURCE', 'NO_DATE'] })).points).toHaveLength(4);
+    expect(await check({ flags: ['NOT_IN_SOURCE'], status: 'published' })).toMatchObject({ total: 1, points: [{ topicId: a.id }] });
+    expect(await check({ limit: 4 })).toMatchObject({ total: 6, nextOffset: 4 });
+    expect((await check({ limit: 4, offset: 4 })).points).toHaveLength(2);
+    await expect(check({ topicId: 'nope' })).rejects.toThrow(/No topic/);
+    await expect(check({ flags: ['WRONG'] })).rejects.toThrow(/flags must be chosen/);
+  });
+
+  it('reads the closest passages of an archived document, and says when none is close', async () => {
+    const { a, ref } = await setup();
+    const attach = (id: string, extractedText: string) => content.create('attachment', {
+      referenceId: ref, kind: 'scan', caption: id, altText: id, capturedAt: '2026-01-01', sha256: id.repeat(64), mimeType: 'application/pdf', bytes: 1, extractedText,
+    }, 'me', a.id);
+    await attach('a', `${'Filler words only. '.repeat(80)}The court fined 12 firms. ${'Filler words only. '.repeat(80)}`);
+    await attach('b', 'Nothing alike. '.repeat(100));
+    const point = (await check({ topicId: a.id })).points.find((p: { text: string }) => p.text === FINE);
+    expect(point.flags).toEqual([]); // the document has the figure the excerpt lacks
+    const [excerpt, near, far] = point.sources[0].texts;
+    expect(excerpt).toEqual({ attachmentId: undefined, text: 'Ten firms were fined; an appeal followed.' });
+    expect(near).toMatchObject({ attachmentId: expect.any(String), text: expect.stringContaining('fined 12 firms') });
+    expect(near.text.length).toBeLessThanOrEqual(600);
+    expect(far).toMatchObject({ text: '', note: expect.stringMatching(/No passage/) });
+  });
+
+  it('dates a point by key, which waits for review on a published topic', async () => {
+    const { a } = await setup();
+    await run('publish_topic', { topicId: a.id });
+    const key = await keyOf(a.id, PENDING);
+    expect(await run('date_points', { topicId: a.id, points: [key], asOf: '2026-09-01' })).toEqual({ topicId: a.id, asOf: '2026-09-01', points: [key], status: 'published', pendingEdits: true });
+    expect(await dates(a.id)).toEqual(['2026-09-01', undefined, undefined]);
+    expect(JSON.stringify((await content.index(true)).published().snapshot)).not.toContain('asOf');
+    expect((await run('compare_to_live', { topicId: a.id })).items[0].changes).toEqual([{ field: 'sections.0.points.0.asOf', edited: '2026-09-01' }]);
+
+    expect((await check({ flags: ['NO_DATE'] })).total).toBe(0);
+    expect((await check({ asOfBefore: '2026-09-01' })).total).toBe(0);
+    expect(await check({ asOfBefore: '2026-09-02' })).toMatchObject({ total: 1, points: [{ key, asOf: '2026-09-01' }] });
+    await run('date_points', { topicId: a.id, points: [key] });
+    expect((await dates(a.id))[0]).toBe(today());
+    expect(await run('date_points', { topicId: a.id, points: [key], remove: true })).toMatchObject({ asOf: null });
+    expect(await dates(a.id)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('refuses a key that no longer matches, a bad date, and a date in the future', async () => {
+    const { a } = await setup();
+    const key = await keyOf(a.id, PENDING);
+    const date = (args: Record<string, unknown>) => run('date_points', { topicId: a.id, points: [key], ...args });
+    await expect(date({ points: [key, 'pt_00000000'] })).rejects.toThrow(/No point pt_00000000.*check_points/);
+    for (const points of [undefined, [], 'x', [1]]) await expect(date({ points })).rejects.toThrow(/points must be/);
+    await expect(date({ asOf: 'today' })).rejects.toThrow(/YYYY-MM-DD/);
+    await expect(date({ asOf: '2026-02-30' })).rejects.toThrow(/real day/);
+    await expect(date({ asOf: '2999-01-01' })).rejects.toThrow(/future/);
+    await expect(date({ remove: 'yes' })).rejects.toThrow(/remove must be/);
+    expect(await dates(a.id)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('keeps a date through other edits while the words stay the same, and drops it when they change', async () => {
+    const { a, ref } = await setup();
+    await run('date_points', { topicId: a.id, points: [await keyOf(a.id, PENDING), await keyOf(a.id, FINE)], asOf: '2026-09-01' });
+    await run('update_topic', { id: a.id, summary: 'New summary.' });
+    await run('add_points', { topicId: a.id, sectionLabel: 'Now', points: [{ text: 'Added.', asOf: '2026-08-01' }] });
+    expect(await dates(a.id)).toEqual(['2026-09-01', '2026-09-01', undefined, '2026-08-01']);
+    // Sections resent without dates, one point reworded.
+    await run('update_topic', { id: a.id, sections: [{ label: 'Now', points: [{ text: FINE, refIds: [ref] }, { text: 'The appeal was heard.', refIds: [ref] }] }] });
+    expect(await dates(a.id)).toEqual(['2026-09-01', undefined]);
+  });
+});

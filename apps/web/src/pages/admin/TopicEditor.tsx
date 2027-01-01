@@ -284,6 +284,18 @@ function TopicForm({
                         setSection(i, { points: section.points.map((x, q) => (q === p ? { ...x, refIds } : x)) })
                       }
                     />
+                    <label className="flex items-center gap-2 text-xs text-steel" title="The day this was last confirmed to be true. Only for a point that can stop being true. Readers see it.">
+                      <span className="whitespace-nowrap">As of</span>
+                      <input
+                        type="date"
+                        className="w-auto"
+                        value={point.asOf ?? ''}
+                        onChange={(e) =>
+                          // An emptied date is sent as null: left out, the API would keep the old one.
+                          setSection(i, { points: section.points.map((x, q) => (q === p ? { ...x, asOf: e.target.value || null } : x)) })
+                        }
+                      />
+                    </label>
                     <button
                       type="button"
                       className="text-xs text-hurt underline"

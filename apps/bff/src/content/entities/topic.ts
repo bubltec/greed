@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { childrenOf, ENTITY_DEFS, type EntityName, isWaiting, newId, type Section, statusOf, type Topic, uniqueSlug } from '@greed/domain';
-import { TopicInputDto } from '../content.dto.js';
+import { type PointDto, TopicInputDto } from '../content.dto.js';
 import { defineEntity, versionEffects } from '../entity.js';
 import { compactTopicView } from './compact.js';
 
@@ -19,12 +19,21 @@ export const topicSpec = defineEntity<Topic, TopicInputDto>({
   fields: (input, { index, existing }) => {
     // On create there are no refs yet; on update, drop ids that aren't this topic's.
     const validRefIds = new Set(existing ? (index.view(existing.id)?.references ?? []).map((r) => r.id) : []);
+    const dates = new Map(existing?.sections.flatMap((s) => s.points.map((p) => [p.text, p.asOf])));
+    // A day ahead of UTC is already today somewhere.
+    const latest = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    /** Left out, a date stays with the words it was confirmed for; reworded, the point needs confirming again. */
+    const asOf = ({ text, asOf: given }: PointDto) => {
+      const day = given === undefined ? dates.get(text.trim()) : given;
+      if (day && day > latest) throw new BadRequestException(`asOf ${day} is in the future; it is the day the point was last confirmed`);
+      return day ? { asOf: day } : {};
+    };
     const sections: Section[] = input.sections.map((s) => ({
       id: s.id || newId('sec'),
       label: s.label.trim(),
       points: s.points
         .filter((p) => p.text.trim())
-        .map((p) => ({ text: p.text.trim(), refIds: p.refIds.filter((r) => validRefIds.has(r)) })),
+        .map((p) => ({ text: p.text.trim(), refIds: p.refIds.filter((r) => validRefIds.has(r)), ...asOf(p) })),
     }));
     return {
       kind: input.kind,
@@ -119,6 +128,9 @@ export const topicSpec = defineEntity<Topic, TopicInputDto>({
       'sections.points': 'Factual points, one claim each, in order.',
       'sections.points.text': 'One factual point, plain text.',
       'sections.points.refIds': 'Ids of this topic’s references (from add_reference or get_topic) that support the text.',
+      'sections.points.asOf':
+        'The day (YYYY-MM-DD) this was last confirmed to be true, shown to readers. Only for a point that can stop being true: a pending case, a running total, who holds a post. ' +
+        'Left out, a point with unchanged text keeps its date.',
     },
     result: compactTopicView,
   },

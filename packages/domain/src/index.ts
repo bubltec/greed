@@ -75,6 +75,17 @@ export {
   type UrlReplacement,
   type UrlUse,
 } from './links.js';
+export {
+  POINT_FLAGS,
+  canGoStale,
+  checkPoints,
+  daysSince,
+  passagesFor,
+  pointKey,
+  type PointCheck,
+  type PointFlag,
+  type SourceText,
+} from './points.js';
 export { publishedOnly, drafts, type DraftEntry, type ItemEntry } from './publishing.js';
 export {
   ALERT_TONES,

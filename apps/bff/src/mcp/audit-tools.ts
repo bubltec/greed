@@ -42,7 +42,7 @@ export function auditTools(content: ContentService): Tool[] {
           '(HTML entities, percent-encoding, literal \\n and \\" escapes, mojibake, raw HTML, doubled spaces), ' +
           'structure problems (points citing nothing, references nothing cites, near-duplicate perspectives, published topics with draft sources, links or attachments) ' +
           'including attachment captions, alt text and extracted text (extracted text is reported, never auto-fixed: it must match the file) ' +
-          'and stale "as of"/pending language. Returns one line per issue with the topic id, field, and a before → after repair where one is safe; ' +
+          'and staleness (points whose as-of date is older than staleDays, points that can go stale and have none, old "as of"/pending language elsewhere). Returns one line per issue with the topic id, field, and a before → after repair where one is safe; ' +
           'page through with offset. Writes nothing.',
         inputSchema: {
           type: 'object',
@@ -51,7 +51,7 @@ export function auditTools(content: ContentService): Tool[] {
             categories: { type: 'array', items: { type: 'string', enum: AUDIT_CATEGORIES }, description: 'Default: all three.' },
             codes: { type: 'array', items: { type: 'string', enum: AUDIT_CODES }, description: 'Only these issue codes.' },
             status: { type: 'string', enum: ['draft', 'published', 'all'], description: 'Default all.' },
-            staleDays: { type: 'number', description: 'Days before dated/pending language counts as stale. Default 90.' },
+            staleDays: { type: 'number', description: 'Days before an as-of date, or dated/pending language, counts as stale. Default 90; pass 7 for a weekly check.' },
             limit: { type: 'number', description: 'Findings per call. Default 50, max 200.' },
             offset: { type: 'number', description: 'Findings to skip; use nextOffset from the previous call.' },
           },

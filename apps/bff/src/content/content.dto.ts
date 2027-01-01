@@ -26,6 +26,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsISO8601,
   IsOptional,
   IsString,
   IsUrl,
@@ -50,6 +51,12 @@ export class PointDto {
   @IsString({ each: true })
   @ArrayMaxSize(50)
   refIds!: string[];
+
+  /** Omit to keep the date of a point whose text is unchanged; null removes it. */
+  @IsOptional()
+  @IsISO8601({ strict: true }, { message: 'asOf must be a real day' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'asOf must be YYYY-MM-DD' })
+  asOf?: string | null;
 }
 
 export class SectionDto {

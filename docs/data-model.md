@@ -5,7 +5,7 @@ Defined in `packages/domain/src/entities.ts`.
 | Entity | Key fields | Notes |
 | --- | --- | --- |
 | Topic | `id` (slug), `kind`, `title`, `summary`, `sections[]`, `disputed`, `notes`, `tags[]` | `kind`: case, person, organization, synthesis, thesis. `disputed` is a one-sentence closing note on the main denial or open question |
-| Section | `id`, `label`, `points[]` | A point is `{ text, refIds[] }` |
+| Section | `id`, `label`, `points[]` | A point is `{ text, refIds[], asOf? }`. `asOf` (YYYY-MM-DD) is the day it was last confirmed to be true, shown to readers; only a point that can stop being true needs one |
 | Reference | `id`, `topicId`, `label`, `url?`, `publishedOn?`, `excerpt?`, `note?`, `viralClaim?`, `verdict?` | Belongs to exactly one topic. A circulating claim (a viral screenshot or post) is a reference with `viralClaim` and a one-line `verdict`; it is cited and answered, never embedded or attached |
 | Attachment | `id`, `topicId`, `referenceId`, `kind`, `caption`, `altText`, `sourceUrl?`, `capturedAt`, `sha256`, `mimeType`, `bytes`, `extractedText?`, `extractionStatus` | Archived evidence (`kind`: primary-document, chart, scan) for one reference of its topic; the points that cite that reference are the points it supports. Created only by the server when it archives a file, so the hash, type and size are never caller-supplied. The file lives in the archive under `attachments/<sha256>` |
 | Perspective | `id`, `topicId`, `stance`, `holder`, `body`, `refIds[]` | May cite only its topic's references |
@@ -47,6 +47,18 @@ with no special handling. Its `live` field holds the previous value of each fiel
 
 **Before rolling the API back to a release without this, publish or discard every waiting edit.** Older
 code ignores `live` and would show readers the edited versions.
+
+## Fact-checking
+
+`checkPoints` (`packages/domain/src/points.ts`) sets each point beside the text saved for the sources it cites:
+excerpts, verdicts, and the text of archived documents. It flags points with no source or no saved source text, and
+figures and quotations that text does not contain. It reads only what is on the record and decides nothing: a flag
+says where to look. The connector's `check_points` shows the result.
+
+A point's `asOf` belongs to its words. An update that leaves `asOf` out keeps the date of a point whose text is
+unchanged and drops it when the text changed; `null` removes it. The audit reports a date older than `staleDays` as
+`STALE_DATE`, and a point that can go stale but has no date as `POINT_NO_DATE`. Points have no stored id, so
+`check_points` and `date_points` name one by a key made from its text.
 
 ## Link checks
 

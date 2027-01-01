@@ -54,6 +54,11 @@ export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+/** A calendar day (YYYY-MM-DD), the same in every time zone. */
+export function formatDay(day: string): string {
+  return new Date(day).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
 /** What editors call each kind of item. */
 export const TYPE_LABEL: Record<ItemType, string> = {
   topic: 'Entry',

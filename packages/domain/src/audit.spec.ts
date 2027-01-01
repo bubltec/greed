@@ -192,6 +192,19 @@ describe('auditContent', () => {
     expect(auditContent(snapshot(), { now: NOW, staleDays: 100000 }).findings).toEqual([]);
   });
 
+  it('goes by the as-of date on a point, and asks for one where the wording can go stale', () => {
+    const points = [
+      { text: 'The appeal is pending.', refIds: ['r1'], asOf: '2025-01-02' },
+      { text: 'The appeal is pending.', refIds: ['r1'], asOf: NOW.slice(0, 10) },
+      { text: 'The appeal is pending.', refIds: ['r1'] },
+      { text: 'He resigned.', refIds: ['r1'] },
+    ];
+    const run = (staleDays?: number) => auditContent(snapshot({ topics: [topic({ sections: [{ id: 's', label: 'S', points }] })] }), { now: NOW, staleDays, categories: ['staleness'] }).findings;
+    expect(run().map((f) => [f.code, f.field])).toEqual([['STALE_DATE', 'sections.0.points.0.asOf'], ['POINT_NO_DATE', 'sections.0.points.2.text']]);
+    expect(run()[0]).toMatchObject({ confidence: 'medium', message: expect.stringMatching(/Last confirmed 2025-01-02, \d+ days ago/), line: expect.stringContaining('2025-01-02: The appeal') });
+    expect(run(100000).map((f) => f.code)).toEqual(['POINT_NO_DATE']);
+  });
+
   it('returns an empty report for clean content', () => {
     expect(auditContent(snapshot(), { now: NOW })).toMatchObject({ total: 0, counts: {}, findings: [] });
   });
