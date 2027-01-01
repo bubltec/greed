@@ -118,7 +118,7 @@ export class ApiStack extends cdk.Stack {
     });
     const pinFn = new NodejsFunction(this, 'PinWebSearchFn', {
       entry: path.join(__dirname, 'pin-web-search.ts'),
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_26_X,
       timeout: cdk.Duration.minutes(3),
       description: `Pin the ${envName} web-search target to connector ${WEB_SEARCH_VERSION}`,
       // The Lambda runtime does not ship the AgentCore control client.
