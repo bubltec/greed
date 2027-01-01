@@ -1,19 +1,6 @@
-import { type Outlet, paywalledOutlet } from '@greed/domain';
+import { type LinkResult, type Outlet, paywalledOutlet } from '@greed/domain';
 import { ipLiteral, isPublicAddress } from './net-safety.js';
 import type { Probe } from './probe.js';
-
-export const LINK_CODES = ['LINK_BROKEN', 'LINK_MOVED', 'LINK_BLOCKED', 'LINK_ERROR', 'LINK_UNCHECKED', 'LINK_PAYWALLED'] as const;
-export type LinkCode = (typeof LINK_CODES)[number];
-
-export interface LinkResult {
-  url: string;
-  /** Absent when the link is fine. */
-  code?: LinkCode;
-  confidence?: 'high' | 'medium' | 'low';
-  detail: string;
-  /** Where a moved link now lives. */
-  finalUrl?: string;
-}
 
 export const MAX_REDIRECTS = 3;
 /** Ports a checked link may use: a citation on any other port is not something to dial from here. */

@@ -56,6 +56,25 @@ export {
   type EditChange,
   type Revisable,
 } from './revisions.js';
+export {
+  InMemoryLinkCheckStore,
+  LINK_CODES,
+  LINK_STATES,
+  URL_MATCHES,
+  linkState,
+  needsNewUrl,
+  replacementFor,
+  urlUses,
+  urlsOf,
+  type LinkCheck,
+  type LinkCheckStore,
+  type LinkCode,
+  type LinkResult,
+  type LinkState,
+  type UrlMatch,
+  type UrlReplacement,
+  type UrlUse,
+} from './links.js';
 export { publishedOnly, drafts, type DraftEntry, type ItemEntry } from './publishing.js';
 export {
   ALERT_TONES,

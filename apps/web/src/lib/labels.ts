@@ -1,3 +1,4 @@
+import type { LinkCode } from '@greed/domain';
 import type { ItemType, RelationKind, Stance, TopicKind } from './types';
 
 export const KIND_LABEL: Record<TopicKind, string> = {
@@ -61,4 +62,14 @@ export const TYPE_LABEL: Record<ItemType, string> = {
   relation: 'Link',
   outlet: 'Outlet',
   attachment: 'Evidence',
+};
+
+/** What a link check found wrong. */
+export const LINK_LABEL: Record<LinkCode, string> = {
+  LINK_BROKEN: 'Dead link',
+  LINK_MOVED: 'Page moved',
+  LINK_BLOCKED: 'Could not check',
+  LINK_ERROR: 'Site error',
+  LINK_UNCHECKED: 'Not checked',
+  LINK_PAYWALLED: 'Paywalled',
 };

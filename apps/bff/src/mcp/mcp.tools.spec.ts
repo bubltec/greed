@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryContentStore } from '@greed/domain';
 import { InMemoryArchive } from '../archive/archive.js';
 import type { ExtractionOutcome, Extractor } from '../archive/extract.js';
@@ -7,6 +7,7 @@ import type { BinaryResponse } from '../archive/ingest.js';
 import { ContentService } from '../content/content.service.js';
 import { dto, pick, requireString } from './args.js';
 import { dtoKeys, dtoSchema } from './dto-schema.js';
+import { replaceUrls } from './link-tools.js';
 import { McpService } from './mcp.service.js';
 import { TopicInputDto } from '../content/content.dto.js';
 
@@ -427,10 +428,146 @@ describe('audit_links', () => {
     expect((await check({ limit: 'many', offset: -5 })).offset).toBe(0); // junk numbers fall back
   });
 
-  it('is read-only and open-world, and reports an empty record cleanly', async () => {
+  describe('remembers each check', () => {
+    afterEach(() => vi.useRealTimers());
+    const sources = (args: Record<string, unknown> = {}) => links.call('search_references', args, 'tester (mcp)') as Promise<any>;
+
+    it('so a recheck asks only for links that are new, changed or overdue, page after page', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-09-01T09:00:00Z') });
+      const a = await topic('Alpha');
+      const refs = [];
+      for (let i = 0; i < 5; i++) refs.push(await cite(a.id, `S${i}`, `https://example.com/${i}`));
+      const overdue = { notCheckedSince: '2026-09-01', limit: 2 };
+      // The same call, following nextOffset, reaches every link once although checked ones drop out of the list.
+      const pages = [await check(overdue)];
+      while (pages.at(-1).nextOffset !== null) pages.push(await check({ ...overdue, offset: pages.at(-1).nextOffset }));
+      expect(pages.map((p) => [p.checked, p.totalUrls])).toEqual([[2, 5], [2, 3], [1, 1]]);
+      expect([...asked].sort()).toEqual([0, 1, 2, 3, 4].map((i) => `https://example.com/${i}`));
+
+      vi.setSystemTime(new Date('2026-09-08T09:00:00Z'));
+      asked.length = 0;
+      await run('update_reference', { topicId: a.id, referenceId: refs[0], url: 'https://example.com/changed' });
+      await run('update_reference', { topicId: a.id, referenceId: refs[1], label: 'Renamed' }); // same address: still checked
+      expect(await check({ notCheckedSince: '2026-09-01' })).toMatchObject({ checked: 1, nextOffset: null });
+      expect(asked).toEqual(['https://example.com/changed']);
+      expect((await check({ notCheckedSince: '2026-09-08' })).checked).toBe(4);
+      await expect(check({ notCheckedSince: '2026-10-01' })).rejects.toThrow(/future/);
+      await expect(check({ notCheckedSince: 'friday' })).rejects.toThrow(/notCheckedSince must be/);
+    });
+
+    it('without touching the source, and shows it in search_references', async () => {
+      const a = await topic('Alpha');
+      const dead = await cite(a.id, 'Dead', 'https://example.com/dead');
+      const moved = await cite(a.id, 'Moved', 'https://example.com/old');
+      const fine = await cite(a.id, 'Fine', 'https://example.com/fine');
+      await cite(a.id, 'No link');
+      await run('publish_topic', { topicId: a.id });
+      const before = (await content.index(true)).snapshot.references;
+      const ids = async (...linkState: string[]) => (await sources({ linkState })).references.map((r: { referenceId: string }) => r.referenceId).sort();
+      expect(await ids('LINK_NEVER_CHECKED')).toEqual([dead, moved, fine].sort());
+
+      answers = { 'https://example.com/dead': { status: 404 }, 'https://example.com/old': { status: 301, location: '/new' } };
+      await check();
+      expect((await content.index(true)).snapshot.references).toEqual(before);
+      expect(await ids('LINK_NEVER_CHECKED')).toEqual([]);
+      expect(await ids('LINK_BROKEN', 'LINK_MOVED')).toEqual([dead, moved].sort());
+      const shown = Object.fromEntries((await sources()).references.map((r: { label: string }) => [r.label, r]));
+      expect(shown.Dead).toMatchObject({ linkState: 'LINK_BROKEN', lastChecked: expect.stringMatching(/^\d{4}-/) });
+      expect(shown.Moved).toMatchObject({ linkState: 'LINK_MOVED', movedTo: 'https://example.com/new' });
+      expect(shown.Fine).toMatchObject({ linkState: 'LINK_OK' });
+      expect(shown['No link']).not.toHaveProperty('linkState');
+      await expect(sources({ linkState: ['dead'] })).rejects.toThrow(/linkState must be chosen/);
+    });
+  });
+
+  it('does not claim to be read-only, and reports an empty record cleanly', async () => {
     const def = links.listTools().find((t) => t.name === 'audit_links')!;
-    expect(def.annotations).toEqual({ readOnlyHint: true, openWorldHint: true });
+    expect(def.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, openWorldHint: true });
     expect(await check()).toEqual({ checked: 0, totalUrls: 0, healthy: 0, counts: {}, offset: 0, nextOffset: null, lines: [] });
+  });
+});
+
+describe('replace_urls', () => {
+  const dead = 'https://epw.example.gov/dead';
+  const fresh = 'https://archive.example.org/epw';
+  const replace = (args: Record<string, unknown>) => run('replace_urls', args);
+  const cite = async (topicId: string, label: string, url: string) => (await run('add_reference', { topicId, label, url, excerpt: 'Words.' })).added.id as string;
+  const urls = async (published = false) => {
+    const index = await content.index(true);
+    return Object.fromEntries((published ? index.published() : index).snapshot.references.map((r) => [r.label, r.url]));
+  };
+
+  it('lists what would change, then fixes one dead link on every topic that cites it', async () => {
+    const [a, b] = [await topic('Alpha'), await topic('Beta')];
+    const first = await cite(a.id, 'EPW', dead);
+    const second = await cite(b.id, 'Senate', dead);
+    await cite(b.id, 'Other', 'https://epw.example.gov/dead/other');
+    await run('publish_topic', { topicId: a.id });
+    const lines = [`${a.id} | reference:${first} | published | ${dead} → ${fresh}`, `${b.id} | reference:${second} | draft | ${dead} → ${fresh}`];
+    const replacements = [{ from: dead, to: fresh }, { from: 'https://nobody.example.com', to: fresh }];
+
+    expect(await replace({ replacements })).toEqual({ applied: false, total: 2, offset: 0, nextOffset: null, lines, unmatched: ['https://nobody.example.com'] });
+    expect((await urls()).EPW).toBe(dead);
+
+    expect(await replace({ replacements, apply: true })).toEqual({
+      applied: true, total: 2, replaced: lines, waitingForReview: 1, skipped: [], remaining: 0, unmatched: ['https://nobody.example.com'],
+    });
+    expect(await urls()).toEqual({ EPW: fresh, Senate: fresh, Other: 'https://epw.example.gov/dead/other' });
+    // Readers keep the old address on the published topic until the edit is published, and nothing else changed.
+    expect(await urls(true)).toEqual({ EPW: dead });
+    expect((await run('compare_to_live')).items).toMatchObject([{ id: first, changes: [{ field: 'url', live: dead, edited: fresh }] }]);
+    expect((await content.find('reference', first)).excerpt).toBe('Words.');
+    expect(await replace({ replacements, apply: true })).toMatchObject({ total: 0, replaced: [], remaining: 0 });
+  });
+
+  it('moves a whole site, within the topics and status asked for', async () => {
+    const [a, b] = [await topic('Alpha'), await topic('Beta')];
+    await cite(a.id, 'One', 'https://old.example.gov/news/1');
+    await cite(b.id, 'Two', 'https://old.example.gov/news/2?p=3');
+    await cite(b.id, 'Lookalike', 'https://old.example.gov.example.com/news/2');
+    const move = { replacements: [{ from: 'https://old.example.gov/', to: 'https://new.example.gov' }], match: 'prefix' };
+    expect(await replace({ ...move, status: 'published' })).toMatchObject({ total: 0 });
+    expect(await replace({ ...move, ids: [a.id], apply: true })).toMatchObject({ replaced: [expect.stringContaining('/news/1')] });
+    expect(await replace({ ...move, apply: true })).toMatchObject({ total: 1, remaining: 0 });
+    expect(await urls()).toEqual({ One: 'https://new.example.gov/news/1', Two: 'https://new.example.gov/news/2?p=3', Lookalike: 'https://old.example.gov.example.com/news/2' });
+  });
+
+  it('continues a long list on the next call, whether the limit or the time ran out', async () => {
+    const a = await topic('Alpha');
+    for (let i = 0; i < 4; i++) await cite(a.id, `S${i}`, dead);
+    const args = { replacements: [{ from: dead, to: fresh }], apply: true };
+    expect(await replace({ ...args, apply: false, limit: 3 })).toMatchObject({ total: 4, nextOffset: 3 });
+    expect(await replace({ ...args, limit: 1 })).toMatchObject({ total: 4, remaining: 3 });
+    let clock = 0;
+    expect(await replaceUrls(content, args, 'tester', () => (clock += 8_000))).toMatchObject({ total: 3, replaced: [expect.any(String), expect.any(String)], remaining: 1 });
+    expect(await replace(args)).toMatchObject({ total: 1, remaining: 0 });
+    expect(new Set(Object.values(await urls()))).toEqual(new Set([fresh]));
+  });
+
+  it('reports an item that cannot take the address and carries on with the rest', async () => {
+    const a = await topic('Alpha');
+    await cite(a.id, 'Good', 'https://example.com/good');
+    await cite(a.id, 'Bad', 'https://example.com/bad');
+    const report = await replace({ apply: true, replacements: [{ from: 'https://example.com/bad', to: 'https://localhost/x' }, { from: 'https://example.com/good', to: fresh }] });
+    expect(report.skipped).toEqual([expect.stringMatching(/bad → .*url must be a URL/)]);
+    expect(report).toMatchObject({ replaced: [expect.stringContaining('/good')], remaining: 0 });
+    expect(await urls()).toEqual({ Good: fresh, Bad: 'https://example.com/bad' });
+  });
+
+  it('refuses a list it could not apply safely, before changing anything', async () => {
+    const one = (from: unknown, to: unknown, match = 'exact') => replace({ replacements: [{ from, to }], match, apply: true });
+    await expect(replace({})).rejects.toThrow(/1 to 50/);
+    await expect(replace({ replacements: [] })).rejects.toThrow(/1 to 50/);
+    await expect(replace({ replacements: [null] })).rejects.toThrow(/needs a from and a to/);
+    await expect(one('', fresh)).rejects.toThrow(/needs a from/);
+    await expect(one(dead, 'javascript:alert(1)')).rejects.toThrow(/not an http/);
+    await expect(one(dead, dead)).rejects.toThrow(/itself be replaced/);
+    // Repeating this one would add /archive every time.
+    await expect(one('https://a.gov/x', 'https://a.gov/x/archive', 'prefix')).rejects.toThrow(/itself be replaced/);
+    await expect(replace({ replacements: [{ from: dead, to: fresh }, { from: fresh, to: 'https://c.gov' }] })).rejects.toThrow(/itself be replaced/);
+    await expect(replace({ replacements: [{ from: dead, to: fresh }, { from: dead, to: 'https://c.gov' }] })).rejects.toThrow(/listed twice/);
+    await expect(one(dead, fresh, 'regex')).rejects.toThrow(/match must be/);
+    await expect(replace({ replacements: [{ from: dead, to: fresh }], apply: 'yes' })).rejects.toThrow(/apply must be/);
   });
 });
 

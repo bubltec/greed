@@ -7,6 +7,7 @@ export type {
   DraftEntry,
   GraphView,
   ItemType,
+  LinkCheck,
   Perspective,
   Point,
   RelatedTopic,

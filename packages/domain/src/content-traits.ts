@@ -51,6 +51,8 @@ export interface ContentTraits<Item> {
   logged?(item: Item, titleOf: TitleOf): string;
   /** Applies `fn` to each list of reference ids it cites. */
   mapCitations?(item: Item, fn: (ids: string[]) => string[]): Item;
+  /** Applies `fn` to each web address it points readers to: what the link check covers and a bulk replace may change. */
+  mapUrls?(item: Item, fn: (url: string) => string): Item;
   /** References it is evidence for: hidden until they are public, deleted with them. */
   supports?(item: Item): string[];
 
@@ -105,6 +107,7 @@ const traits = {
     ],
     counted: { plural: 'sources' },
     logged: (r) => r.label,
+    mapUrls: (r, fn) => (r.url ? { ...r, url: fn(r.url) } : r),
   },
   perspective: {
     noun: 'perspective',
@@ -139,6 +142,7 @@ const traits = {
       { field: 'sourceUrl', value: a.sourceUrl, searchOnly: true },
       { field: 'extractedText', value: a.extractedText, multiline: true, verbatim: true },
     ],
+    // No `mapUrls`: sourceUrl records where the file was captured, which stays true when that page goes away.
     supports: (a) => [a.referenceId],
   },
   outlet: {

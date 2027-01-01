@@ -1,7 +1,10 @@
 import { useState } from 'react';
+import { needsNewUrl } from '@greed/domain';
 import { ErrorBox, SectionTitle } from '../../components/bits';
 import { api } from '../../lib/api';
-import type { Reference, ReferenceInput, TopicView } from '../../lib/types';
+import { formatDate, LINK_LABEL } from '../../lib/labels';
+import type { LinkCheck, Reference, ReferenceInput, TopicView } from '../../lib/types';
+import { useAsync } from '../../lib/useAsync';
 import { Field } from './fields';
 import { ItemStatus } from './PublishControls';
 
@@ -26,6 +29,8 @@ function clean(input: ReferenceInput): ReferenceInput {
 
 export function ReferencesPanel({ view, onChange }: { view: TopicView; onChange: (v: TopicView) => void }) {
   const [editing, setEditing] = useState<string | 'new' | null>(null);
+  const checks = useAsync(() => api.linkChecks(view.topic.id), [view.topic.id]);
+  const checkOf = (url: string | undefined) => checks.data?.find((c) => c.url === url);
   return (
     <section>
       <SectionTitle
@@ -71,6 +76,7 @@ export function ReferencesPanel({ view, onChange }: { view: TopicView; onChange:
               key={ref.id}
               n={i + 1}
               reference={ref}
+              check={checkOf(ref.url)}
               onEdit={() => setEditing(ref.id)}
               onStatus={() => api.topic(view.topic.id, true).then(onChange)}
             />
@@ -84,11 +90,13 @@ export function ReferencesPanel({ view, onChange }: { view: TopicView; onChange:
 function ReferenceRow({
   n,
   reference,
+  check,
   onEdit,
   onStatus,
 }: {
   n: number;
   reference: Reference;
+  check?: LinkCheck;
   onEdit: () => void;
   onStatus: () => void;
 }) {
@@ -108,11 +116,31 @@ function ReferenceRow({
         {reference.publishedOn && <span className="text-slate"> · {reference.publishedOn}</span>}{' '}
         {reference.viralClaim && <span className="text-slate"> · Viral claim: {reference.verdict}</span>}{' '}
         <ItemStatus type="reference" item={reference} onChanged={onStatus} />
+        {check && <LinkHealth check={check} />}
       </span>
       <button className="text-xs text-ice underline" onClick={onEdit}>
         edit
       </button>
     </li>
+  );
+}
+
+/** How the link did when it was last checked. Only a link that needs a new address stands out. */
+function LinkHealth({ check }: { check: LinkCheck }) {
+  return (
+    <span className="block text-xs text-slate">
+      {check.code ? <span className={needsNewUrl(check) ? 'text-hurt' : undefined}>{LINK_LABEL[check.code]}</span> : 'Link works'}
+      {check.code && check.code !== 'LINK_MOVED' && ` (${check.detail})`}
+      {check.finalUrl && (
+        <>
+          {' to '}
+          <a href={check.finalUrl} target="_blank" rel="noopener noreferrer" className="break-all">
+            {check.finalUrl}
+          </a>
+        </>
+      )}
+      {` · checked ${formatDate(check.checkedAt)}`}
+    </span>
   );
 }
 

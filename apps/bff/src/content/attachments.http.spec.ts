@@ -4,10 +4,11 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { ValidationPipe } from '@nestjs/common';
 import fastifyCookie from '@fastify/cookie';
 import { AuthService, UsersService, type User } from '@bubltec/mycota-auth';
-import { InMemoryContentStore, type Attachment, type Reference, type Topic } from '@greed/domain';
+import { InMemoryContentStore, InMemoryLinkCheckStore, type Attachment, type Reference, type Topic } from '@greed/domain';
 import { AppModule } from '../app.module.js';
 import { ARCHIVE, InMemoryArchive, archiveKey } from '../archive/archive.js';
 import { VALIDATION_PIPE_OPTIONS } from '../validation.js';
+import { LINK_CHECKS } from '../links/link-check.store.js';
 import { CONTENT_STORE } from './content.tokens.js';
 
 /** The file endpoint and the editor REST routes for attachments, through the real HTTP stack. */
@@ -35,6 +36,7 @@ const fakeUsers = {
 let app: NestFastifyApplication;
 let editor: string;
 const archive = new InMemoryArchive();
+const checks = new InMemoryLinkCheckStore();
 
 beforeAll(async () => {
   process.env.STAGE = 'test';
@@ -54,6 +56,7 @@ beforeAll(async () => {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(CONTENT_STORE).useValue(store)
     .overrideProvider(ARCHIVE).useValue(archive)
+    .overrideProvider(LINK_CHECKS).useValue(checks)
     .overrideProvider(UsersService).useValue(fakeUsers)
     .compile();
   app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
@@ -162,5 +165,21 @@ describe('public reads and editor routes', () => {
     expect(invalid.statusCode).toBe(400);
     const unknownField = await app.inject({ method: 'PUT', url, headers: { cookie: editor }, payload: { ...body, storageKey: '../../etc/passwd' } });
     expect(unknownField.statusCode).toBe(400);
+  });
+});
+
+describe('link checks', () => {
+  it('are for editors only, for every cited address or one topic’s', async () => {
+    const check = (url: string) => ({ url, detail: '200', checkedAt: '2026-09-01T00:00:00.000Z' });
+    const [live, wip] = ['https://example.com/live', 'https://example.com/wip'];
+    const put = (path: string, url: string) => app.inject({ method: 'PUT', url: path, headers: { cookie: editor }, payload: { label: 'S', url } });
+    await put('/api/topics/live/references/r-live', live);
+    await put('/api/topics/wip/references/r-wip', wip);
+    await checks.save([check(live), check(wip), check('https://example.com/no-longer-cited')]);
+
+    expect((await get('/api/link-checks')).statusCode).toBe(401);
+    expect((await get('/api/link-checks', editor)).json()).toEqual([check(live), check(wip)]);
+    expect((await get('/api/link-checks?topicId=wip', editor)).json()).toEqual([check(wip)]);
+    expect((await get('/api/export')).body).not.toContain('checkedAt');
   });
 });

@@ -44,18 +44,20 @@ context window and will not finish — do not do it.
   `extract_attachment_text` on them. A multi-page PDF may answer "still
   reading": call again after a minute. OCR text is a machine reading, so say so
   when you quote it.
-- For a regular review, start with `list_changes` (`since` the last one), and pass the
-  same `since` to `audit_links` to check only new or changed sources. An unchanged
-  link can still die, so run it without `since` now and then.
+- For a regular review, start with `list_changes` (`since` the last one). For links, call
+  `audit_links` with `notCheckedSince` (a month ago is a good default): it requests only links
+  that are new, changed or overdue. Keep the date the same and page until `nextOffset` is null.
+- Problems already found are saved: list them with `search_references` and
+  `linkState: ["LINK_BROKEN", "LINK_MOVED"]` instead of checking again.
 - `audit_links` checks whether cited URLs still work. It requests only URLs
   already on references, pages ~25 URLs per call (`offset`/`nextOffset`), and
   reports lines like `topic | reference:id | CODE confidence | detail | url`.
   `LINK_BROKEN` (404/410 or the domain is gone) and `LINK_MOVED … → new` are
-  worth acting on: fix a moved link with `update_reference` after opening the
-  new address to confirm it is the same page. `LINK_BLOCKED` means the site
+  worth acting on: open the new address to confirm it is the same page, then fix it on
+  every topic at once with `replace_urls` (show the user its list before `apply: true`). `LINK_BLOCKED` means the site
   refuses automated checks, not that the link is dead: leave it or ask the user.
   `LINK_PAYWALLED` flags a cited paywalled outlet; `LINK_UNCHECKED` is a URL it
-  will not request (private address, odd port). It never edits anything.
+  will not request (private address, odd port). It never edits content.
 
 ## Looking things up across the record
 

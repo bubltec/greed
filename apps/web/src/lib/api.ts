@@ -4,6 +4,7 @@ import type {
   ContentSnapshot,
   DraftEntry,
   ItemType,
+  LinkCheck,
   Status,
   GraphView,
   PerspectiveInput,
@@ -109,6 +110,9 @@ export const api = {
   savePage: (id: PageId, content: PageContent) => request<PageView>('PUT', `/pages/${id}`, content),
   publishPage: (id: PageId) => request<PageView>('POST', `/pages/${id}/publish`),
 
+  /** How each cited link did when it was last checked; `topicId` narrows to one entry. Links never checked are absent. */
+  linkChecks: (topicId?: string) =>
+    request<LinkCheck[]>('GET', `/link-checks${topicId ? `?topicId=${encodeURIComponent(topicId)}` : ''}`),
   drafts: () => request<DraftEntry[]>('GET', '/drafts'),
   setStatus: (status: Status, items: { type: ItemType; id: string }[]) =>
     request<{ updated: number }>('POST', '/status', { status, items }),

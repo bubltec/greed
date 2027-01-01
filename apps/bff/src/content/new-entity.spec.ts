@@ -12,6 +12,7 @@ import {
   type EntityDef,
   type EntityName,
   InMemoryContentStore,
+  InMemoryLinkCheckStore,
   searchText,
   STATUSES,
   type Status,
@@ -19,6 +20,7 @@ import {
 } from '@greed/domain';
 import { bespokeTools } from '../mcp/bespoke-tools.js';
 import { crudTools } from '../mcp/crud-tools.js';
+import { linkTools } from '../mcp/link-tools.js';
 import { revisionTools } from '../mcp/revision-tools.js';
 import { ContentService } from './content.service.js';
 import { ENTITIES, ENTITY_SPECS } from './entities/index.js';
@@ -37,6 +39,10 @@ class NoteInputDto {
   text!: string;
 
   @IsOptional()
+  @IsString()
+  url?: string;
+
+  @IsOptional()
   @IsIn(STATUSES)
   status?: Status;
 }
@@ -45,6 +51,7 @@ interface Note {
   id: string;
   topicId: string;
   text: string;
+  url?: string;
   /** References the note cites. */
   refIds?: string[];
   status?: Status;
@@ -81,6 +88,7 @@ const noteTraits: ContentTraits<Note> = {
   counted: { plural: 'notes' },
   logged: (n) => n.text,
   mapCitations: (n, fn) => ({ ...n, refIds: fn(n.refIds ?? []) }),
+  mapUrls: (n, fn) => (n.url ? { ...n, url: fn(n.url) } : n),
 };
 
 // Only what every type must say: it stands alone, cites nothing and isn't counted or logged.
@@ -97,7 +105,7 @@ const noteSpec = defineEntity<Note, NoteInputDto>({
   def: noteDef,
   dto: NoteInputDto,
   route: 'notes',
-  fields: (input) => ({ text: input.text.trim() }),
+  fields: (input) => ({ text: input.text.trim(), url: input.url }),
   present: (note, { index }) => index.view(note.topicId),
   mcp: { create: true, update: true, deleteDraft: true, fields: { text: 'The note.' } },
 });
@@ -285,6 +293,17 @@ describe('a content type added from scratch', () => {
       await edit();
       await content.publish('topic', 't', 'me');
       expect(await text()).toBe('harbor diary');
+    });
+
+    it('when a link it points to is checked, or replaced everywhere', async () => {
+      const { content } = await open();
+      await content.create('note' as EntityName, { text: 'linked', url: 'https://old.gov/x' }, 'me', 't');
+      const checks = new InMemoryLinkCheckStore();
+      const tools = new Map(linkTools(content, async () => ({ status: 404 }), checks).map((t) => [t.definition.name, t]));
+      expect(await tools.get('audit_links')!.run({}, 'me')).toMatchObject({ checked: 1, lines: [expect.stringMatching(/^t \| note:\S+ \| LINK_BROKEN high/)] });
+      expect(await checks.loadAll()).toMatchObject([{ url: 'https://old.gov/x', code: 'LINK_BROKEN' }]);
+      await tools.get('replace_urls')!.run({ replacements: [{ from: 'https://old.gov/x', to: 'https://new.gov/x' }], apply: true }, 'me');
+      expect((await notes(content)).find((n) => n.text === 'linked')!.url).toBe('https://new.gov/x');
     });
 
     it('when its topic is published, or a source it cites is deleted', async () => {
