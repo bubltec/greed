@@ -2,7 +2,9 @@ import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/commo
 import { ARCHIVE, type Archive, UnconfiguredArchive } from '../archive/archive.js';
 import { EXTRACTOR, type Extractor, NoExtractor } from '../archive/extract.js';
 import { BINARY_GET, type BinaryGet, liveBinaryGet } from '../archive/ingest.js';
+import { InMemoryLinkCheckStore, type LinkCheckStore } from '@greed/domain';
 import { ContentService } from '../content/content.service.js';
+import { LINK_CHECKS } from '../links/link-check.store.js';
 import { LINK_PROBE, liveProbe, type Probe } from '../links/probe.js';
 import { attachmentTools } from './attachment-tools.js';
 import { auditTools } from './audit-tools.js';
@@ -30,9 +32,10 @@ export class McpService {
     @Optional() @Inject(BINARY_GET) get: BinaryGet = liveBinaryGet,
     @Optional() @Inject(EXTRACTOR) extractor: Extractor = new NoExtractor(),
     @Optional() @Inject(LINK_PROBE) probe: Probe = liveProbe,
+    @Optional() @Inject(LINK_CHECKS) checks: LinkCheckStore = new InMemoryLinkCheckStore(),
   ) {
     this.tools = new Map(
-      [...bespokeTools(content), ...lookupTools(content), ...revisionTools(content), ...auditTools(content), ...attachmentTools(content, archive, get, extractor), ...linkTools(content, probe), ...crudTools(content)].map((t) => [t.definition.name, t]),
+      [...bespokeTools(content), ...lookupTools(content, checks), ...revisionTools(content), ...auditTools(content), ...attachmentTools(content, archive, get, extractor), ...linkTools(content, probe, checks), ...crudTools(content)].map((t) => [t.definition.name, t]),
     );
   }
 

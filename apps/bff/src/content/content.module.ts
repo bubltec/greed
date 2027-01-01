@@ -6,6 +6,7 @@ import { ARCHIVE } from '../archive/archive.js';
 import { EXTRACTOR } from '../archive/extract.js';
 import { archiveFromEnv, extractorFromEnv } from '../archive/live.js';
 import { contentTableName } from '../env.js';
+import { DynamoLinkCheckStore, LINK_CHECKS } from '../links/link-check.store.js';
 import { ContentService } from './content.service.js';
 import { CONTENT_STORE } from './content.tokens.js';
 import { DynamoContentStore } from './dynamo-content.store.js';
@@ -23,12 +24,17 @@ import { PublicController } from './public.controller.js';
       inject: [DYNAMO_DOC_CLIENT],
       useFactory: (db: DynamoDBDocumentClient) => new DynamoContentStore(db, contentTableName()),
     },
+    {
+      provide: LINK_CHECKS,
+      inject: [DYNAMO_DOC_CLIENT],
+      useFactory: (db: DynamoDBDocumentClient) => new DynamoLinkCheckStore(db, contentTableName()),
+    },
     // S3 and Textract when the stage sets ARCHIVE_BUCKET / ARCHIVE_OCR; otherwise the archive reports itself unconfigured.
     { provide: ARCHIVE, useFactory: () => archiveFromEnv() },
     { provide: EXTRACTOR, useFactory: () => extractorFromEnv() },
     ContentService,
     EditorSession,
   ],
-  exports: [ContentService, ARCHIVE, EXTRACTOR],
+  exports: [ContentService, ARCHIVE, EXTRACTOR, LINK_CHECKS],
 })
 export class ContentModule {}

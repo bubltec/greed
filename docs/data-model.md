@@ -48,6 +48,21 @@ with no special handling. Its `live` field holds the previous value of each fiel
 **Before rolling the API back to a release without this, publish or discard every waiting edit.** Older
 code ignores `live` and would show readers the edited versions.
 
+## Link checks
+
+`audit_links` saves the latest result for each address it requests: `url`, `checkedAt`, and for a problem its
+`code`, `confidence`, `detail` and, for a moved page, `finalUrl`. A check belongs to the address and not to the
+references that cite it, so saving one never changes an editor's row, sources that share a page share its check,
+and a source given a new URL counts as never checked. Only the latest check is kept. Rows for addresses nothing
+cites any more are left in place.
+
+Editors see the result under each source and a list of entries with dead or moved links
+(`GET /api/link-checks`, `?topicId=` for one entry; editors only). Nothing public shows it. Nothing runs on a
+schedule: links are checked when someone calls `audit_links`.
+
+A content type takes part by declaring `mapUrls` in `content-traits.ts`. Attachments leave it out on purpose:
+`sourceUrl` records where the file was captured, which stays true when the page goes away.
+
 ## Evidence archive
 
 `attach_document` (connector) archives a PDF, image or text file from a public https URL as a draft
@@ -112,6 +127,8 @@ pnpm data:refresh-dev --yes    # replace greed-dev-content with a copy of greed-
 | `TOPIC#<id>` | `ATT#<attId>` | attachment |
 | `REL#<id>` | `REL` | relation |
 | `OUTLET#<id>` | `OUTLET` | outlet |
+| `PAGE#<id>` | `PAGE` | site page |
+| `LINKCHECK` | `URL#<sha256 of the address>` | the last check of one link; not content (see Link checks) |
 
 The BFF reads the whole table with one paginated Scan and caches the indexed result for 15s
 (`CONTENT_CACHE_TTL_MS`). At hundreds of rows this is cheaper and simpler than per-view queries.

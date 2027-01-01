@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { needsNewUrl } from '@greed/domain';
 import { ErrorBox, Loading, SectionTitle } from '../../components/bits';
 import { api } from '../../lib/api';
 import { TYPE_LABEL } from '../../lib/labels';
 import { usePreview } from '../../lib/preview';
 import { useSession } from '../../lib/session';
-import type { ContentSnapshot, DraftEntry } from '../../lib/types';
+import type { ContentSnapshot, DraftEntry, LinkCheck } from '../../lib/types';
 import { useAsync } from '../../lib/useAsync';
 import { useTitle } from '../../lib/useTitle';
 import { PAGE_LABEL, PAGE_STATE_LABEL } from './PageEditor';
@@ -72,8 +73,8 @@ function SignIn({ onSignedIn, github, local }: { onSignedIn: () => void; github:
 /** What to work on next: the gaps the old single document made invisible. */
 function Worklist() {
   const { session } = useSession();
-  const { data, error, loading } = useAsync(() => api.exportAll(), []);
-  const lists = useMemo(() => (data ? buildWorklist(data) : undefined), [data]);
+  const { data, error, loading } = useAsync(() => Promise.all([api.exportAll(), api.linkChecks()]), []);
+  const lists = useMemo(() => (data ? buildWorklist(...data) : undefined), [data]);
   return (
     <div>
       <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
@@ -99,6 +100,7 @@ function Worklist() {
       {lists && (
         <div className="grid gap-8 md:grid-cols-2">
           <WorkPanel title="Sources missing a link" items={lists.unlinkedSources} unit="source" />
+          <WorkPanel title="Sources with a dead or moved link" items={lists.brokenLinks} unit="source" />
           <WorkPanel title="Entries with no perspectives" items={lists.noPerspectives} />
           <WorkPanel title="Entries with no connections" items={lists.orphans} />
           <WorkPanel title="Entries with no sources" items={lists.unsourced} />
@@ -149,22 +151,28 @@ function WorkPanel({ title, items, unit }: { title: string; items: WorkItem[]; u
   );
 }
 
-function buildWorklist(data: ContentSnapshot) {
+function buildWorklist(data: ContentSnapshot, checks: LinkCheck[]) {
   const byTitle = (a: WorkItem, b: WorkItem) => a.title.localeCompare(b.title);
   const linked = new Set(data.relations.flatMap((r) => [r.fromId, r.toId]));
   const withPerspective = new Set(data.perspectives.map((p) => p.topicId));
   const refCount = new Map<string, number>();
   const unlinked = new Map<string, number>();
+  const broken = new Map<string, number>();
+  const badUrls = new Set(checks.filter(needsNewUrl).map((c) => c.url));
   for (const r of data.references) {
     refCount.set(r.topicId, (refCount.get(r.topicId) ?? 0) + 1);
     if (!r.url) unlinked.set(r.topicId, (unlinked.get(r.topicId) ?? 0) + 1);
+    else if (badUrls.has(r.url)) broken.set(r.topicId, (broken.get(r.topicId) ?? 0) + 1);
   }
   const topics = data.topics.map((t) => ({ id: t.id, title: t.title }));
+  const mostFirst = (counts: Map<string, number>) =>
+    topics
+      .filter((t) => counts.has(t.id))
+      .map((t) => ({ ...t, count: counts.get(t.id) }))
+      .sort((a, b) => (b.count ?? 0) - (a.count ?? 0));
   return {
-    unlinkedSources: topics
-      .filter((t) => unlinked.has(t.id))
-      .map((t) => ({ ...t, count: unlinked.get(t.id) }))
-      .sort((a, b) => (b.count ?? 0) - (a.count ?? 0)),
+    unlinkedSources: mostFirst(unlinked),
+    brokenLinks: mostFirst(broken),
     noPerspectives: topics.filter((t) => !withPerspective.has(t.id)).sort(byTitle),
     orphans: topics.filter((t) => !linked.has(t.id)).sort(byTitle),
     unsourced: data.topics

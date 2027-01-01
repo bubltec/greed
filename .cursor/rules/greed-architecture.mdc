@@ -28,7 +28,7 @@ A type is declared, not wired (see `modular-design`). Steps, each of which the c
 1. A row in `packages/domain/src/entity-defs.ts`: collection, id prefix, parent, lifecycle, storage keys.
 2. The interface in `entities.ts` and a field on `ContentSnapshot`.
 3. A row in `packages/domain/src/content-traits.ts`: what one is called, the topics it belongs to, its text fields, and
-   whichever optional traits it has (`counted`, `logged`, `mapCitations`, `supports`).
+   whichever optional traits it has (`counted`, `logged`, `mapCitations`, `mapUrls`, `supports`).
 4. A request DTO in `content.dto.ts` (every property decorated).
 5. For a child of a topic, a row in `content/entities/compact.ts`: what write results say about it.
 6. A spec in `apps/bff/src/content/entities/` (`defineEntity`) and a line in `entities/index.ts`: `fields` (validation and
@@ -38,7 +38,7 @@ That yields the store reads/writes, the REST endpoints (`crud.controller.ts`), c
 `ContentService.create/update/remove/removeDraft/discardEdits/setStatus/publish`. **MCP is opt-in**: without an `mcp` block the type has no tools;
 list the operations to expose (`get`, `create`, `update`, `delete`, `publish`, `deleteDraft`) and the tools and their JSON
 Schemas are generated from the DTO. The traits row puts it in text search, the audit, the change list, the review queue, the
-live comparison, the topic view, topic counts (with `min…`/`max…` filters in `search_topics`), the public log, publishing and citation clean-up.
+live comparison, the topic view, topic counts (with `min…`/`max…` filters in `search_topics`), the public log, publishing, citation clean-up, the link check and `replace_urls`.
 `new-entity.spec.ts` proves all of this with a type that exists only there. What remains is how it looks in the web app. Don't add per-type methods to `ContentService`, `ContentStore` or the controllers.
 
 ## Rules
@@ -59,6 +59,8 @@ live comparison, the topic view, topic counts (with `min…`/`max…` filters in
     same row: the row is the edited version and `live` holds what readers still see (`revisions.ts`). Code
     that deletes or rewrites rows must treat both versions (`versionsOf`, `reviseBoth`, `versionEffects`).
     Don't show `live` in MCP output; `markEdits` and `stateOf` turn it into `pendingEdits`.
+*   **Facts a machine finds are not content.** Link checks have their own store (`LinkCheckStore`), keyed by address, so
+    saving one can't overwrite an edit, show up as one, or move `updatedAt`.
 *   **Site pages are data, not code.** Copy for the home intro and About lives in `DEFAULT_PAGES`
     (the fallback) and in `PAGE#` rows edited in the CMS; never hard-code page copy in components,
     and never render page bodies as HTML.

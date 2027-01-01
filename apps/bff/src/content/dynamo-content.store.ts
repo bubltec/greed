@@ -1,9 +1,4 @@
-import {
-  BatchWriteCommand,
-  type DynamoDBDocumentClient,
-  PutCommand,
-  ScanCommand,
-} from '@aws-sdk/lib-dynamodb';
+import { type DynamoDBDocumentClient, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import {
   type ContentSnapshot,
   type ContentStore,
@@ -13,6 +8,7 @@ import {
   refOf,
   type RemoveTarget,
 } from '@greed/domain';
+import { batchWrite } from '../dynamo-batch.js';
 
 /**
  * Single-table layout (see docs/data-model.md). Each entity's keys live in
@@ -24,6 +20,9 @@ import {
  *   REL#<id>    REL            a relation (fromId/toId are attributes)
  *   OUTLET#<id> OUTLET         a publication in the trust catalog
  *   PAGE#<id>   PAGE           an editable site page (home, about)
+ *
+ * The table also holds link checks (LINKCHECK / URL#<hash>, see links/link-check.store.ts),
+ * which are not content: no entity owns them, so a snapshot leaves them out.
  *
  * Reads are one paginated Scan cached in ContentService: at a few hundred
  * rows that is cheaper and simpler than per-view queries (btfp does the same).
@@ -76,24 +75,6 @@ export class DynamoContentStore implements ContentStore {
   }
 
   async remove(targets: RemoveTarget[]) {
-    await this.batchDelete(targets.map((t) => ENTITY_DEFS[t.entity].address(t.ref)));
-  }
-
-  private async batchDelete(keysToDelete: { PK: string; SK: string }[]) {
-    for (let i = 0; i < keysToDelete.length; i += 25) {
-      let requests: Record<string, unknown[]> = {
-        [this.tableName]: keysToDelete.slice(i, i + 25).map((Key) => ({ DeleteRequest: { Key } })),
-      };
-      for (let attempt = 0; attempt < 5 && Object.keys(requests).length > 0; attempt++) {
-        const result = await this.db.send(
-          new BatchWriteCommand({ RequestItems: requests as never }),
-        );
-        requests = (result.UnprocessedItems ?? {}) as Record<string, unknown[]>;
-        if (Object.keys(requests).length > 0) {
-          await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** attempt));
-        }
-      }
-      if (Object.keys(requests).length > 0) throw new Error('BatchWrite left unprocessed deletes');
-    }
+    await batchWrite(this.db, this.tableName, targets.map((t) => ({ DeleteRequest: { Key: ENTITY_DEFS[t.entity].address(t.ref) } })));
   }
 }

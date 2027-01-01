@@ -4,6 +4,10 @@ import {
   CONTENT_TRAITS,
   ENTITY_NAMES,
   hostMatches,
+  LINK_STATES,
+  type LinkCheck,
+  type LinkCheckStore,
+  linkState,
   normalizeDomain,
   paywalledOutlet,
   type Reference,
@@ -32,7 +36,7 @@ const MISSING = ['url', 'excerpt', 'publishedOn'] as const;
 const TOP_DOMAINS = 15;
 
 /** Read-only lookups across the whole record: sources, prose, links between topics, and what changed. */
-export function lookupTools(content: ContentService): Tool[] {
+export function lookupTools(content: ContentService, checks: LinkCheckStore): Tool[] {
   return [
     {
       definition: {
@@ -41,6 +45,7 @@ export function lookupTools(content: ContentService): Tool[] {
         description:
           'Find sources across every topic: all citations of one outlet (domain), every topic citing one page (url), or sources by words in the label, URL, excerpt, note or verdict. ' +
           'missing finds thin sources, e.g. ["excerpt"] for those with no supporting quote; excerptChars shows how long each quote is. ' +
+          'linkState finds sources by how their link did when audit_links last checked it, without requesting anything; each source shows its linkState and lastChecked. ' +
           'Returns the sites most cited in the whole result (domains), then one page of sources with their topic.',
         inputSchema: {
           type: 'object',
@@ -52,6 +57,11 @@ export function lookupTools(content: ContentService): Tool[] {
             status,
             paywalled: { type: 'boolean', description: 'True: only sources on an outlet marked paywalled in list_outlets. False: leave those out.' },
             missing: { type: 'array', items: { type: 'string', enum: MISSING }, description: 'Only sources lacking all of these.' },
+            linkState: {
+              type: 'array',
+              items: { type: 'string', enum: LINK_STATES },
+              description: 'Only sources whose link last came back as one of these, e.g. ["LINK_BROKEN", "LINK_MOVED"]. Sources without a URL never match.',
+            },
             viralClaim: { type: 'boolean', description: 'Only sources that are (true) or are not (false) marked as a viral claim.' },
             cited: { type: 'boolean', description: 'Only sources that a point or perspective cites (true), or that nothing cites (false).' },
             ...paging('Default 50, max 200.'),
@@ -59,7 +69,7 @@ export function lookupTools(content: ContentService): Tool[] {
         },
         annotations: { readOnlyHint: true },
       },
-      run: (args) => searchReferences(content, args),
+      run: (args) => searchReferences(content, checks, args),
     },
     {
       definition: {
@@ -172,7 +182,10 @@ export function lookupTools(content: ContentService): Tool[] {
   ];
 }
 
-async function searchReferences(content: ContentService, args: Args) {
+/** How a source's link did, and where its page went if it moved. */
+const linkOf = (check: LinkCheck | undefined) => ({ linkState: linkState(check), lastChecked: check?.checkedAt, movedTo: check?.finalUrl });
+
+async function searchReferences(content: ContentService, checks: LinkCheckStore, args: Args) {
   const words = (optionalString(args, 'query') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   const domainArg = optionalString(args, 'domain');
   const domain = domainArg === undefined ? undefined : normalizeDomain(domainArg);
@@ -185,8 +198,10 @@ async function searchReferences(content: ContentService, args: Args) {
   const missing = optionalEnums(args, 'missing', MISSING) ?? [];
   const viralClaim = optionalBoolean(args, 'viralClaim');
   const cited = optionalBoolean(args, 'cited');
+  const states = optionalEnums(args, 'linkState', LINK_STATES);
 
-  const { snapshot, topicsById } = await content.index(true);
+  const [{ snapshot, topicsById }, saved] = await Promise.all([content.index(true), checks.loadAll()]);
+  const checkOf = new Map(saved.map((c) => [c.url, c]));
   const citedIds = citedReferenceIds(snapshot);
   const onSite = (r: Reference, site: string) => hostMatches(hostOf(r.url) ?? '', site);
   const hits = snapshot.references.filter((r) => {
@@ -197,6 +212,7 @@ async function searchReferences(content: ContentService, args: Args) {
     if (missing.some((field) => r[field])) return false;
     if (viralClaim !== undefined && (r.viralClaim === true) !== viralClaim) return false;
     if (cited !== undefined && citedIds.has(r.id) !== cited) return false;
+    if (states && (!r.url || !states.includes(linkState(checkOf.get(r.url))))) return false;
     const hay = CONTENT_TRAITS.reference.texts(r).map((t) => t.value).join(' ').toLowerCase();
     return words.every((w) => hay.includes(w));
   });
@@ -218,6 +234,7 @@ async function searchReferences(content: ContentService, args: Args) {
       topicTitle: topicsById.get(r.topicId)?.title ?? r.topicId,
       label: r.label,
       url: r.url,
+      ...(r.url ? linkOf(checkOf.get(r.url)) : {}),
       publishedOn: r.publishedOn,
       ...stateOf(r),
       cited: citedIds.has(r.id),

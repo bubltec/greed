@@ -4,6 +4,7 @@ import {
   type DynamoDBDocumentClient,
   GetCommand,
   PutCommand,
+  QueryCommand,
   ScanCommand,
 } from '@aws-sdk/lib-dynamodb';
 
@@ -41,8 +42,10 @@ export function fakeDynamo(options: FakeDynamoOptions = {}) {
       rows.delete(keyOf(command.input.Key!));
       return command.input.ReturnValues === 'ALL_OLD' ? { Attributes: old } : {};
     }
-    if (command instanceof ScanCommand) {
-      const all = [...rows.values()];
+    if (command instanceof ScanCommand || command instanceof QueryCommand) {
+      // The stores only query one whole partition, as `PK = :pk`.
+      const pk = command instanceof QueryCommand ? command.input.ExpressionAttributeValues![':pk'] : undefined;
+      const all = [...rows.values()].filter((r) => pk === undefined || r.PK === pk);
       const start = command.input.ExclusiveStartKey ? Number(command.input.ExclusiveStartKey.offset) : 0;
       const size = options.pageSize ?? all.length;
       const page = all.slice(start, start + size);
@@ -50,12 +53,15 @@ export function fakeDynamo(options: FakeDynamoOptions = {}) {
       return { Items: structuredClone(page), LastEvaluatedKey: next < all.length ? { offset: next } : undefined };
     }
     if (command instanceof BatchWriteCommand) {
-      const requests = command.input.RequestItems![Object.keys(command.input.RequestItems!)[0]!]! as { DeleteRequest: { Key: Item } }[];
+      const requests = command.input.RequestItems![Object.keys(command.input.RequestItems!)[0]!]! as { DeleteRequest?: { Key: Item }; PutRequest?: { Item: Item } }[];
       if (unprocessedRounds > 0) {
         unprocessedRounds--;
         return { UnprocessedItems: command.input.RequestItems };
       }
-      for (const r of requests) rows.delete(keyOf(r.DeleteRequest.Key));
+      for (const { DeleteRequest, PutRequest } of requests) {
+        if (DeleteRequest) rows.delete(keyOf(DeleteRequest.Key));
+        if (PutRequest) rows.set(keyOf(PutRequest.Item), structuredClone(PutRequest.Item));
+      }
       return { UnprocessedItems: {} };
     }
     throw new Error(`fakeDynamo: unsupported command ${(command as object).constructor.name}`);
