@@ -7,9 +7,9 @@ export {
   type RelatedTopic,
   type GraphView,
   type ActivityEntry,
+  childrenOf,
 } from './views.js';
 export {
-  ACTIVITY_TYPES,
   PAGE_SIZES,
   DEFAULT_TOPIC_SORT,
   TOPIC_SORTS,
@@ -21,7 +21,6 @@ export {
   parseBrowseQuery,
   type ActivityBrowse,
   type ActivityQuery,
-  type ActivityType,
   type BrowseQuery,
   type ResultPage,
   type SortDir,
@@ -30,7 +29,20 @@ export {
 } from './browse.js';
 export { type ContentStore, type RemoveTarget, InMemoryContentStore } from './ports.js';
 export * from './entity-defs.js';
-export { publishedOnly, publicAuthor, drafts, type DraftEntry, type ItemType } from './publishing.js';
+export {
+  ACTIVITY_TYPES,
+  CONTENT_TRAITS,
+  citationsOf,
+  citedReferenceIds,
+  countedTypes,
+  publicAuthor,
+  type ActivityType,
+  type ContentTraits,
+  type CountKey,
+  type History,
+  type TextValue,
+} from './content-traits.js';
+export { publishedOnly, drafts, type DraftEntry, type ItemEntry } from './publishing.js';
 export {
   ALERT_TONES,
   PAGE_IDS,
@@ -81,7 +93,6 @@ export {
   type AuditCode,
   type AuditConfidence,
   type AuditFinding,
-  type AuditItemType,
   type AuditOptions,
   type AuditReport,
   type TextIssue,
@@ -96,3 +107,13 @@ export {
   rankOutlets,
   type OutletSearchLists,
 } from './outlets.js';
+export {
+  changesSince,
+  searchText,
+  textFields,
+  type ChangeEntry,
+  type ChangeKind,
+  type TextField,
+  type TextMatch,
+  type TextSearch,
+} from './lookup.js';

@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
-import { ENTITY_DEFS, type Reference } from '@greed/domain';
+import { childrenOf, citationsOf, CONTENT_TRAITS, ENTITY_DEFS, type EntityName, refOf, type Reference } from '@greed/domain';
 import { ReferenceInputDto } from '../content.dto.js';
-import { defineEntity, type Effect } from '../entity.js';
+import { type AnyItem, defineEntity, type Effect } from '../entity.js';
 import { compactTopicView } from './compact.js';
 
 export const referenceSpec = defineEntity<Reference, ReferenceInputDto>({
@@ -29,35 +29,18 @@ export const referenceSpec = defineEntity<Reference, ReferenceInputDto>({
     };
   },
 
-  /** Deleting a source unlinks it from the points and perspectives that cited it, and drops its evidence rows. */
+  /** Deleting a source unlinks it from everything on its topic that cited it, and drops the rows that were evidence for it. */
   onDelete: (reference, { index, by, now }) => {
-    const topic = index.topicsById.get(reference.topicId);
     const view = index.view(reference.topicId);
-    if (!topic || !view) return [];
-    const drop = (ids: string[]) => ids.filter((id) => id !== reference.id);
-    // The archived file stays: it is content-addressed, may back another row, and is evidence worth keeping.
-    const effects: Effect[] = view.attachments
-      .filter((a) => a.referenceId === reference.id)
-      .map((a) => ({ remove: { entity: 'attachment' as const, ref: { id: a.id, parentId: a.topicId } } }));
-    if (topic.sections.some((s) => s.points.some((p) => p.refIds.includes(reference.id)))) {
-      effects.push({
-        put: {
-          entity: 'topic',
-          item: {
-            ...topic,
-            sections: topic.sections.map((s) => ({ ...s, points: s.points.map((p) => ({ ...p, refIds: drop(p.refIds) })) })),
-            updatedAt: now,
-            updatedBy: by,
-          },
-        },
-      });
-    }
-    for (const p of view.perspectives) {
-      if (p.refIds.includes(reference.id)) {
-        effects.push({ put: { entity: 'perspective', item: { ...p, refIds: drop(p.refIds), updatedAt: now, updatedBy: by } } });
-      }
-    }
-    return effects;
+    if (!view) return [];
+    return [{ type: 'topic' as EntityName, item: view.topic as AnyItem }, ...childrenOf(view)].flatMap(({ type, item }): Effect[] => {
+      const { supports, mapCitations } = CONTENT_TRAITS[type];
+      // An archived file stays: it is content-addressed, may back another row, and is evidence worth keeping.
+      if (supports?.(item).includes(reference.id)) return [{ remove: { entity: type, ref: refOf(ENTITY_DEFS[type], item) } }];
+      if (!mapCitations || !citationsOf(type, item).includes(reference.id)) return [];
+      const uncited = mapCitations(item, (ids) => ids.filter((id) => id !== reference.id));
+      return [{ put: { entity: type, item: { ...uncited, updatedAt: now, updatedBy: by } } }];
+    });
   },
 
   present: (reference, { index }) => index.view(reference.topicId),

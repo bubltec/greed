@@ -1,20 +1,34 @@
+import { ACTIVITY_TYPES, type ActivityType } from './content-traits.js';
 import type { TopicKind } from './entities.js';
 import { TOPIC_KINDS } from './entities.js';
 import type { ActivityEntry, TopicSummary } from './views.js';
 
-export const TOPIC_SORTS = ['title', 'updated', 'created', 'links', 'sources', 'perspectives', 'kind'] as const;
-export type TopicSort = (typeof TOPIC_SORTS)[number];
+interface SortRule {
+  compare(a: TopicSummary, b: TopicSummary): number;
+  /** A bigger value is the interesting end, so the first click shows it. */
+  descFirst?: boolean;
+}
+
+/** Every way to order the topic list. A new sort is a row here and its label in the web app, which won't compile without one. */
+const SORTS = {
+  title: { compare: (a, b) => a.title.localeCompare(b.title) },
+  updated: { compare: (a, b) => a.updatedAt.localeCompare(b.updatedAt), descFirst: true },
+  created: { compare: (a, b) => a.createdAt.localeCompare(b.createdAt), descFirst: true },
+  links: { compare: (a, b) => a.counts.relations - b.counts.relations, descFirst: true },
+  sources: { compare: (a, b) => a.counts.references - b.counts.references, descFirst: true },
+  perspectives: { compare: (a, b) => a.counts.perspectives - b.counts.perspectives, descFirst: true },
+  kind: { compare: (a, b) => TOPIC_KINDS.indexOf(a.kind) - TOPIC_KINDS.indexOf(b.kind) },
+} satisfies Record<string, SortRule>;
+
+export type TopicSort = keyof typeof SORTS;
+export const TOPIC_SORTS = Object.keys(SORTS) as TopicSort[];
 export type SortDir = 'asc' | 'desc';
 
-export const ACTIVITY_TYPES = ['topic', 'reference', 'perspective', 'relation'] as const;
-export type ActivityType = (typeof ACTIVITY_TYPES)[number];
+const sortRule = (sort: TopicSort): SortRule => SORTS[sort];
 
 export const PAGE_SIZES = [10, 25, 50, 100] as const;
 const DEFAULT_SIZE = 25;
 const MAX_SIZE = 100;
-
-/** Sorts where a bigger number is the interesting end, so the first click shows it. */
-const DESC_FIRST: ReadonlySet<TopicSort> = new Set(['updated', 'created', 'links', 'sources', 'perspectives']);
 
 /** What the home list uses when the URL names no sort. Newest edits first. */
 export const DEFAULT_TOPIC_SORT: TopicSort = 'updated';
@@ -74,7 +88,7 @@ export function parseBrowseQuery(raw: Raw): BrowseQuery {
     q: (text(raw.q) ?? '').trim().slice(0, 200),
     kind: oneOf(TOPIC_KINDS, raw.kind),
     sort,
-    dir: oneOf(['asc', 'desc'] as const, raw.dir) ?? (DESC_FIRST.has(sort) ? 'desc' : 'asc'),
+    dir: oneOf(['asc', 'desc'] as const, raw.dir) ?? (sortRule(sort).descFirst ? 'desc' : 'asc'),
     page: pageOf(raw.page),
     size: sizeOf(raw.size),
   };
@@ -98,16 +112,6 @@ export function paginate<T>(items: readonly T[], page: number, size: number): Re
 const words = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean);
 const haystack = (t: TopicSummary) => `${t.title} ${t.summary} ${t.tags.join(' ')}`.toLowerCase();
 
-const compare: Record<TopicSort, (a: TopicSummary, b: TopicSummary) => number> = {
-  title: (a, b) => a.title.localeCompare(b.title),
-  updated: (a, b) => a.updatedAt.localeCompare(b.updatedAt),
-  created: (a, b) => a.createdAt.localeCompare(b.createdAt),
-  links: (a, b) => a.counts.relations - b.counts.relations,
-  sources: (a, b) => a.counts.references - b.counts.references,
-  perspectives: (a, b) => a.counts.perspectives - b.counts.perspectives,
-  kind: (a, b) => TOPIC_KINDS.indexOf(a.kind) - TOPIC_KINDS.indexOf(b.kind),
-};
-
 /** Search, filter, sort and page the topic list. Does not change its input. Ties fall back to title, then id, so a page never reshuffles. */
 export function browseTopics(summaries: readonly TopicSummary[], query: BrowseQuery): TopicBrowse {
   const needles = words(query.q);
@@ -115,8 +119,9 @@ export function browseTopics(summaries: readonly TopicSummary[], query: BrowseQu
   const kinds: TopicBrowse['kinds'] = {};
   for (const t of matched) kinds[t.kind] = (kinds[t.kind] ?? 0) + 1;
   const shown = query.kind ? matched.filter((t) => t.kind === query.kind) : matched;
+  const { compare } = sortRule(query.sort);
   const sign = query.dir === 'desc' ? -1 : 1;
-  shown.sort((a, b) => sign * compare[query.sort](a, b) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  shown.sort((a, b) => sign * compare(a, b) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   return { ...paginate(shown, query.page, query.size), all: summaries.length, kinds };
 }
 

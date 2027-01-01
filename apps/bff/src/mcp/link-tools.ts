@@ -1,15 +1,11 @@
-import { statusOf } from '@greed/domain';
+import { hostMatches, normalizeDomain, statusOf } from '@greed/domain';
 import { BadRequestException } from '@nestjs/common';
 import type { ContentService } from '../content/content.service.js';
 import { type LinkCode, LINK_CODES, checkLinks } from '../links/check.js';
 import type { Probe } from '../links/probe.js';
-import { type Args, optionalString } from './args.js';
+import { hostOf } from '../research/fetch.js';
+import { type Args, clamp, optionalSince, optionalString } from './args.js';
 import type { Tool } from './tool.js';
-
-const clamp = (value: unknown, fallback: number, min: number, max: number) => {
-  const n = Number(value);
-  return value === undefined || !Number.isFinite(n) ? fallback : Math.min(Math.max(Math.trunc(n), min), max);
-};
 
 function ids(args: Args): string[] | undefined {
   const v = args.ids;
@@ -41,6 +37,8 @@ export function linkTools(content: ContentService, probe: Probe): Tool[] {
             ids: { type: 'array', items: { type: 'string' }, description: 'Topic ids whose references to check; omit for every reference.' },
             status: { type: 'string', enum: ['draft', 'published', 'all'], description: 'Reference status. Default all.' },
             codes: { type: 'array', items: { type: 'string', enum: LINK_CODES }, description: 'Only report these codes.' },
+            since: { type: 'string', description: 'Only references added or changed on or after this date (YYYY-MM-DD) or ISO time. Use it for a regular recheck of what is new.' },
+            domain: { type: 'string', description: 'Only links on this site or its subdomains, e.g. "epw.senate.gov".' },
             limit: { type: 'number', description: 'Distinct URLs per call. Default 25, max 40.' },
             offset: { type: 'number', description: 'Distinct URLs to skip; use nextOffset from the previous call.' },
           },
@@ -52,12 +50,16 @@ export function linkTools(content: ContentService, probe: Probe): Tool[] {
         if (!['draft', 'published', 'all'].includes(status)) throw new BadRequestException('status must be draft, published or all');
         const wanted = args.codes === undefined ? undefined : codes(args.codes);
         const scope = ids(args);
+        const since = optionalSince(args, 'since');
+        const domainArg = optionalString(args, 'domain');
+        const domain = domainArg === undefined ? undefined : normalizeDomain(domainArg);
         const limit = clamp(args.limit, 25, 1, 40);
         const offset = clamp(args.offset, 0, 0, Number.MAX_SAFE_INTEGER);
 
         const { snapshot } = await content.index(true);
         const refs = snapshot.references
           .filter((r) => r.url && (!scope || scope.includes(r.topicId)) && (status === 'all' || statusOf(r) === status))
+          .filter((r) => (!since || r.updatedAt >= since) && (!domain || hostMatches(hostOf(r.url) ?? '', domain)))
           .sort((a, b) => a.topicId.localeCompare(b.topicId) || a.id.localeCompare(b.id));
         // One request per distinct URL, however many references cite it.
         const byUrl = new Map<string, typeof refs>();

@@ -1,4 +1,6 @@
-import { statusOf, type ContentSnapshot, type Status } from './entities.js';
+import { citedReferenceIds, CONTENT_TRAITS, headingOf, perCollection, type TextValue } from './content-traits.js';
+import { statusOf, type ContentSnapshot, type Perspective, type Reference, type Status, type Topic } from './entities.js';
+import { type Collection, ENTITY_LIST, type EntityName, itemsOf } from './entity-defs.js';
 
 /**
  * Bulk content audit: deterministic checks over a whole snapshot, so a model
@@ -42,13 +44,12 @@ export const AUDIT_CODES = [
 export type AuditCode = (typeof AUDIT_CODES)[number];
 
 export type AuditConfidence = 'high' | 'medium' | 'low';
-export type AuditItemType = 'topic' | 'reference' | 'perspective' | 'relation' | 'outlet' | 'attachment' | 'page';
 
 export interface AuditFinding {
   category: AuditCategory;
   code: AuditCode;
   confidence: AuditConfidence;
-  type: AuditItemType;
+  type: EntityName;
   id: string;
   topicId: string;
   topicTitle: string;
@@ -75,7 +76,8 @@ export interface AuditOptions {
 }
 
 export interface AuditReport {
-  scanned: { topics: number; references: number; perspectives: number; relations: number; outlets: number; attachments: number; pages: number; fields: number };
+  /** How many items of each collection, and how many fields in them. */
+  scanned: Record<Collection, number> & { fields: number };
   total: number;
   counts: Partial<Record<AuditCode, number>>;
   findings: AuditFinding[];
@@ -237,17 +239,12 @@ export function repairText(value: string, opts: { multiline?: boolean; page?: bo
 // ---------------------------------------------------------------------------
 // The audit itself
 
-interface FieldRef {
-  type: AuditItemType;
+interface FieldRef extends TextValue {
+  type: EntityName;
   id: string;
   topicId: string;
   topicTitle: string;
-  field: string;
   value: string;
-  multiline?: boolean;
-  page?: boolean;
-  /** Must match a file exactly (OCR or a transcription): problems are reported, never repaired. */
-  verbatim?: boolean;
 }
 
 const MONTHS: Record<string, number> = {
@@ -277,20 +274,20 @@ export function auditContent(snapshot: ContentSnapshot, options: AuditOptions = 
   const now = options.now ? new Date(options.now) : new Date();
   const scope = options.ids ? new Set(options.ids) : undefined;
 
-  const topics = snapshot.topics.filter((t) => (!scope || scope.has(t.id)) && (status === 'all' || statusOf(t) === status));
   const topicById = new Map(snapshot.topics.map((t) => [t.id, t]));
-  const inScope = (topicId: string) => !scope || scope.has(topicId);
-  const byStatus = <T extends { status?: Status }>(items: T[]) => (status === 'all' ? items : items.filter((i) => statusOf(i) === status));
-  const referencesAll = snapshot.references.filter((r) => inScope(r.topicId));
-  const perspectivesAll = snapshot.perspectives.filter((p) => inScope(p.topicId));
-  const relationsAll = snapshot.relations.filter((r) => inScope(r.fromId) || inScope(r.toId));
-  const attachmentsAll = (snapshot.attachments ?? []).filter((a) => inScope(a.topicId));
-  const references = byStatus(referencesAll);
-  const perspectives = byStatus(perspectivesAll);
-  const relations = byStatus(relationsAll);
-  const attachments = byStatus(attachmentsAll);
-  const outlets = scope ? [] : (snapshot.outlets ?? []);
-  const pages = scope ? [] : (snapshot.pages ?? []);
+  const titleOf = (id: string) => topicById.get(id)?.title ?? id;
+  const topicsOf = (type: EntityName, item: { id: string }) => CONTENT_TRAITS[type].topics(item);
+  /** Items on the scoped topics. What belongs to no topic (outlets, pages) is read only when nothing is scoped. */
+  const inScope = new Map(
+    ENTITY_LIST.map((def) => [def.name, itemsOf(snapshot, def).filter((item) => !scope || topicsOf(def.name, item).some((id) => scope.has(id)))]),
+  );
+  /** Those the status filter lets through. It picks among topics and what is on them, so an outlet or page always passes. */
+  const audited = new Map(
+    [...inScope].map(([type, items]) => [type, items.filter((i) => status === 'all' || topicsOf(type, i).length === 0 || statusOf(i) === status)]),
+  );
+  const topics = audited.get('topic') as Topic[];
+  const references = audited.get('reference') as Reference[];
+  const perspectives = audited.get('perspective') as Perspective[];
 
   const findings: AuditFinding[] = [];
   const push = (f: Omit<AuditFinding, 'line'>) => {
@@ -300,51 +297,13 @@ export function auditContent(snapshot: ContentSnapshot, options: AuditOptions = 
 
   // -- text ---------------------------------------------------------------
   const fields: FieldRef[] = [];
-  const add = (f: FieldRef) => {
-    if (f.value) fields.push(f);
-  };
-  for (const t of topics) {
-    const base = { type: 'topic' as const, id: t.id, topicId: t.id, topicTitle: t.title };
-    add({ ...base, field: 'title', value: t.title });
-    add({ ...base, field: 'summary', value: t.summary, multiline: true });
-    add({ ...base, field: 'disputed', value: t.disputed });
-    add({ ...base, field: 'notes', value: t.notes, multiline: true });
-    t.tags.forEach((tag, i) => add({ ...base, field: `tags.${i}`, value: tag }));
-    t.sections.forEach((s, si) => {
-      add({ ...base, field: `sections.${si}.label`, value: s.label });
-      s.points.forEach((p, pi) => add({ ...base, field: `sections.${si}.points.${pi}.text`, value: p.text, multiline: true }));
-    });
-  }
-  for (const r of references) {
-    const base = { type: 'reference' as const, id: r.id, topicId: r.topicId, topicTitle: topicById.get(r.topicId)?.title ?? r.topicId };
-    add({ ...base, field: 'label', value: r.label });
-    add({ ...base, field: 'excerpt', value: r.excerpt ?? '', multiline: true });
-    add({ ...base, field: 'note', value: r.note ?? '' });
-  }
-  for (const p of perspectives) {
-    const base = { type: 'perspective' as const, id: p.id, topicId: p.topicId, topicTitle: topicById.get(p.topicId)?.title ?? p.topicId };
-    add({ ...base, field: 'holder', value: p.holder });
-    add({ ...base, field: 'body', value: p.body, multiline: true });
-  }
-  for (const r of relations) {
-    add({ type: 'relation', id: r.id, topicId: r.fromId, topicTitle: topicById.get(r.fromId)?.title ?? r.fromId, field: 'note', value: r.note });
-  }
-  for (const a of attachments) {
-    const base = { type: 'attachment' as const, id: a.id, topicId: a.topicId, topicTitle: topicById.get(a.topicId)?.title ?? a.topicId };
-    add({ ...base, field: 'caption', value: a.caption });
-    add({ ...base, field: 'altText', value: a.altText });
-    // OCR output and transcriptions are evidence of what a file says; damage here is flagged, not "fixed".
-    add({ ...base, field: 'extractedText', value: a.extractedText ?? '', multiline: true, verbatim: true });
-  }
-  for (const o of outlets) {
-    const base = { type: 'outlet' as const, id: o.id, topicId: o.id, topicTitle: o.name };
-    add({ ...base, field: 'name', value: o.name });
-    add({ ...base, field: 'note', value: o.note ?? '' });
-  }
-  for (const p of pages) {
-    const base = { type: 'page' as const, id: p.id, topicId: p.id, topicTitle: p.id };
-    add({ ...base, field: 'draft.title', value: p.draft.title });
-    add({ ...base, field: 'draft.body', value: p.draft.body, multiline: true, page: true });
+  for (const [type, items] of audited) {
+    for (const item of items) {
+      const base = { type, id: item.id, topicId: topicsOf(type, item)[0] ?? item.id, topicTitle: headingOf(type, item, titleOf) };
+      for (const text of CONTENT_TRAITS[type].texts(item)) {
+        if (text.value && !text.searchOnly) fields.push({ ...base, ...text, value: text.value });
+      }
+    }
   }
 
   if (categories.has('text')) {
@@ -365,9 +324,7 @@ export function auditContent(snapshot: ContentSnapshot, options: AuditOptions = 
 
   // -- structure ------------------------------------------------------------
   if (categories.has('structure')) {
-    const cited = new Set<string>();
-    for (const t of snapshot.topics) for (const s of t.sections) for (const p of s.points) for (const id of p.refIds) cited.add(id);
-    for (const p of snapshot.perspectives) for (const id of p.refIds) cited.add(id);
+    const cited = citedReferenceIds(snapshot);
 
     for (const t of topics) {
       if (t.kind !== 'thesis') {
@@ -399,17 +356,17 @@ export function auditContent(snapshot: ContentSnapshot, options: AuditOptions = 
         }
       }
       if (statusOf(t) === 'published') {
-        const draftChild = (type: AuditItemType, id: string, field: string, what: string) =>
-          push({
-            category: 'structure', code: 'PUBLISHED_WITH_DRAFT_CHILD', confidence: 'medium',
-            type, id, topicId: t.id, topicTitle: t.title, field,
-            message: `Published topic has a draft ${what} that readers cannot see`,
-          });
-        for (const r of referencesAll) if (r.topicId === t.id && statusOf(r) === 'draft') draftChild('reference', r.id, 'label', 'reference');
-        for (const p of perspectivesAll) if (p.topicId === t.id && statusOf(p) === 'draft') draftChild('perspective', p.id, 'body', 'perspective');
-        for (const a of attachmentsAll) if (a.topicId === t.id && statusOf(a) === 'draft') draftChild('attachment', a.id, 'caption', 'attachment');
-        for (const r of relationsAll) {
-          if ((r.fromId === t.id || r.toId === t.id) && statusOf(r) === 'draft') draftChild('relation', r.id, 'note', 'link');
+        for (const [type, items] of inScope) {
+          if (type === 'topic') continue;
+          const { noun, mainField } = CONTENT_TRAITS[type];
+          for (const item of items) {
+            if (statusOf(item) !== 'draft' || !topicsOf(type, item).includes(t.id)) continue;
+            push({
+              category: 'structure', code: 'PUBLISHED_WITH_DRAFT_CHILD', confidence: 'medium',
+              type, id: item.id, topicId: t.id, topicTitle: t.title, field: mainField,
+              message: `Published topic has a draft ${noun} that readers cannot see`,
+            });
+          }
         }
       }
     }
@@ -417,7 +374,7 @@ export function auditContent(snapshot: ContentSnapshot, options: AuditOptions = 
       if (!cited.has(r.id)) {
         push({
           category: 'structure', code: 'REF_ORPHAN', confidence: 'medium',
-          type: 'reference', id: r.id, topicId: r.topicId, topicTitle: topicById.get(r.topicId)?.title ?? r.topicId,
+          type: 'reference', id: r.id, topicId: r.topicId, topicTitle: titleOf(r.topicId),
           field: 'label', before: r.label, message: 'No point or perspective cites this reference',
         });
       }
@@ -456,10 +413,7 @@ export function auditContent(snapshot: ContentSnapshot, options: AuditOptions = 
   const counts: Partial<Record<AuditCode, number>> = {};
   for (const f of findings) counts[f.code] = (counts[f.code] ?? 0) + 1;
   return {
-    scanned: {
-      topics: topics.length, references: references.length, perspectives: perspectives.length,
-      relations: relations.length, outlets: outlets.length, attachments: attachments.length, pages: pages.length, fields: fields.length,
-    },
+    scanned: { ...perCollection((def) => audited.get(def.name)!.length), fields: fields.length },
     total: findings.length,
     counts,
     findings,

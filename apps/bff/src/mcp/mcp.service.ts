@@ -9,11 +9,12 @@ import { auditTools } from './audit-tools.js';
 import { bespokeTools } from './bespoke-tools.js';
 import { crudTools } from './crud-tools.js';
 import { linkTools } from './link-tools.js';
+import { lookupTools } from './lookup-tools.js';
 import type { Tool, ToolDefinition } from './tool.js';
 
 /**
  * Tool dispatch. Most tools are generated from the entity registry (crud-tools.ts);
- * the rest are in bespoke-tools.ts, audit-tools.ts and attachment-tools.ts. Every write goes through ContentService and
+ * the rest are in bespoke-tools.ts, lookup-tools.ts, audit-tools.ts, link-tools.ts and attachment-tools.ts. Every write goes through ContentService and
  * the same DTO validation as the web CMS, so the integrity rules can't be bypassed.
  * Everything the connector creates starts as a draft; only the explicit
  * publish tools make content public.
@@ -30,7 +31,7 @@ export class McpService {
     @Optional() @Inject(LINK_PROBE) probe: Probe = liveProbe,
   ) {
     this.tools = new Map(
-      [...bespokeTools(content), ...auditTools(content), ...attachmentTools(content, archive, get, extractor), ...linkTools(content, probe), ...crudTools(content)].map((t) => [t.definition.name, t]),
+      [...bespokeTools(content), ...lookupTools(content), ...auditTools(content), ...attachmentTools(content, archive, get, extractor), ...linkTools(content, probe), ...crudTools(content)].map((t) => [t.definition.name, t]),
     );
   }
 

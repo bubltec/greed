@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { ENTITY_DEFS, newId, type Section, statusOf, type Topic, uniqueSlug } from '@greed/domain';
+import { childrenOf, ENTITY_DEFS, type EntityName, newId, type Section, statusOf, type Topic, uniqueSlug } from '@greed/domain';
 import { TopicInputDto } from '../content.dto.js';
 import { defineEntity } from '../entity.js';
 import { compactTopicView } from './compact.js';
@@ -55,20 +55,16 @@ export const topicSpec = defineEntity<Topic, TopicInputDto>({
   publish: {
     cascade: (topic, { index }, { includeChildren, includeLinked }) => {
       if (!includeChildren && !includeLinked) return [];
-      const items: { type: 'topic' | 'reference' | 'perspective' | 'relation' | 'attachment'; id: string }[] = [];
+      const items: { type: EntityName; id: string }[] = [];
       const seen = new Set<string>();
-      const add = (type: (typeof items)[number]['type'], id: string) => {
+      const add = (type: EntityName, id: string) => {
         const key = `${type}:${id}`;
         if (seen.has(key)) return;
         seen.add(key);
         items.push({ type, id });
       };
       const draftsOn = (topicId: string) => {
-        const view = index.view(topicId);
-        if (!view) return;
-        for (const r of view.references) if (statusOf(r) === 'draft') add('reference', r.id);
-        for (const p of view.perspectives) if (statusOf(p) === 'draft') add('perspective', p.id);
-        for (const a of view.attachments) if (statusOf(a) === 'draft') add('attachment', a.id);
+        for (const { type, item } of childrenOf(index.view(topicId)!)) if (statusOf(item) === 'draft') add(type, item.id);
       };
 
       draftsOn(topic.id);

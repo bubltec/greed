@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ACTIVITY_TYPES, browseActivity, browseTopics, pageWindow, paginate, parseActivityQuery, parseBrowseQuery, TOPIC_SORTS } from './browse.js';
+import { browseActivity, browseTopics, pageWindow, paginate, parseActivityQuery, parseBrowseQuery, TOPIC_SORTS } from './browse.js';
+import { ACTIVITY_TYPES } from './content-traits.js';
 import type { TopicKind } from './entities.js';
 import type { ActivityEntry, TopicSummary } from './views.js';
 
@@ -101,7 +102,7 @@ describe('activity', () => {
     expect(parseActivityQuery({})).toEqual({ type: undefined, dir: 'desc', page: 1, size: 25 });
     expect(parseActivityQuery({ type: 'reference', dir: 'asc', page: '2', size: '10' })).toEqual({ type: 'reference', dir: 'asc', page: 2, size: 10 });
     expect(parseActivityQuery({ type: 'bogus', dir: 'up', page: 'z' })).toMatchObject({ type: undefined, dir: 'desc', page: 1 });
-    expect(ACTIVITY_TYPES).toHaveLength(4);
+    expect(ACTIVITY_TYPES).toEqual(['topic', 'reference', 'perspective', 'relation']);
   });
 
   it('keeps newest first, can reverse, filters by type and counts every type', () => {
